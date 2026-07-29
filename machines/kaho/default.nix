@@ -6,6 +6,7 @@
   environment.systemPackages = with pkgs; [
     fd
     git
+    gh
     jujutsu
     mosh
     mpv
