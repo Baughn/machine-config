@@ -51,6 +51,16 @@ def md_link(m):
     return f"]({target})"
 
 
+def sub_pages(attrs, rel, meta):
+    """Expand GuideME's <SubPages id="x.md"/> (default: this page) into a Markdown list of its children."""
+    m = re.search(r"""\bid\s*=\s*["']([^"']+)["']""", attrs)
+    target = m.group(1).split(":", 1)[-1] if m else rel.replace(os.sep, "/")
+    here = os.path.dirname(rel)
+    kids = sorted((pos, title, r) for r, (_, _, title, pos, parent) in meta.items() if parent == target)
+    lines = [f"- [{title}]({os.path.relpath(r, here or '.').replace(os.sep, '/')})" for _, title, r in kids]
+    return "\n\n" + "\n".join(lines) + "\n\n"
+
+
 def page_html(title, home, content, rev):
     footer = "Electrical Age handbook, as shipped in the Stasis Delvers mod. Generated from the repository"
     if rev:
@@ -74,13 +84,18 @@ def main(src, out, rev):
                 pages.append(rel)
             elif f.lower().endswith(ASSETS):
                 assets.append(rel)
-    index = []
+    index, meta = [], {}
     for rel in sorted(pages):
         with open(os.path.join(src, rel), encoding="utf-8") as fh:
             front, body = split_front(fh.read())
         nav = front.get("navigation") if isinstance(front.get("navigation"), dict) else {}
         title = nav.get("title") or rel[:-3]
         position = nav.get("position") if isinstance(nav.get("position"), (int, float)) else 1e9
+        parent = nav["parent"].split(":", 1)[-1] if isinstance(nav.get("parent"), str) else None
+        meta[rel] = (front, body, str(title), position, parent)
+    for rel in sorted(pages):
+        front, body, title, position, _ = meta[rel]
+        body = re.sub(r"<SubPages\b([^>]*)/>", lambda m: sub_pages(m.group(1), rel, meta), body)
         body = re.sub(r"\]\(([^)\s]+)\)", md_link, body)
         content = markdown.markdown(body, extensions=["tables", "fenced_code", "toc", "sane_lists"], output_format="html5")
         content = nh3.clean(content, attributes=ATTRIBUTES)
