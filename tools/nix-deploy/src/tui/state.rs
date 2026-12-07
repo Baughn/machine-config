@@ -525,7 +525,7 @@ impl AppState {
 
         if total == 0 {
             lines.push(StyledLine::plain(
-                "  (no non-core flake input updates to review)",
+                "  (no reviewable flake input updates)",
                 LineStyle::Dim,
             ));
         } else {
@@ -564,7 +564,7 @@ impl AppState {
         if !self.ignored_inputs.is_empty() {
             lines.push(StyledLine::plain(
                 format!(
-                    "--- Ignored core inputs updated ({}) ---",
+                    "--- Skipped inputs updated ({}) ---",
                     self.ignored_inputs.len()
                 ),
                 LineStyle::Dim,
@@ -572,7 +572,7 @@ impl AppState {
             for change in &self.ignored_inputs {
                 lines.push(StyledLine::plain(
                     format!(
-                        "  [core] {} ({}) {}",
+                        "  [skip] {} ({}) {}",
                         change.names.join(", "),
                         change.repo_id,
                         format_rev_span(change)

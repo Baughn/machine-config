@@ -764,7 +764,7 @@ fn render_modal_if_any(frame: &mut Frame<'_>, full: Rect, app: &AppState) {
                     ];
                     for change in result.changes.iter().take(14) {
                         let (tag, color) = if change.is_ignored {
-                            ("[core]  ", Color::DarkGray)
+                            ("[skip]  ", Color::DarkGray)
                         } else {
                             ("[review]", Color::Yellow)
                         };

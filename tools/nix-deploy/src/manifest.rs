@@ -33,18 +33,12 @@ struct MachineEntry {
     sudo: Option<bool>,
 }
 
-/// Default repositories (owner/repo, case-insensitive) whose `flake.lock`
-/// updates are skipped when fetching diffs in the TUI.
-pub const DEFAULT_IGNORE_DIFF_REPOS: &[&str] = &[
-    "NixOS/nixpkgs",
-    "DeterminateSystems/nixpkgs-weekly",
-    "nix-community/nixpkgs.lib",
-    "nix-community/home-manager",
-    "nix-darwin/nix-darwin",
-];
+/// Default repositories (case-insensitive `owner/repo`, `owner/*`, or `github:`-prefixed)
+/// whose `flake.lock` updates are skipped when fetching diffs in the TUI.
+pub const DEFAULT_IGNORE_DIFF_REPOS: &[&str] = crate::flake_diff::DEFAULT_IGNORE_REPOS;
 
 /// Default post-filter changed-file cap before an input diff is collapsed.
-pub const DEFAULT_MAX_DIFF_FILES: usize = 60;
+pub const DEFAULT_MAX_DIFF_FILES: usize = crate::flake_diff::DEFAULT_MAX_DIFF_FILES;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,8 +46,9 @@ pub struct Settings {
     /// How long to wait for a remote machine to come back after a reboot.
     #[serde(default = "default_reboot_timeout")]
     pub reboot_timeout_secs: u64,
-    /// Flake input repositories (`owner/repo`, case-insensitive) skipped when
-    /// fetching input diffs in the TUI.
+    /// Flake input repository patterns (`owner/repo`, `owner/*`, optionally
+    /// `github:`-prefixed, case-insensitive) skipped when fetching input diffs
+    /// in the TUI.
     #[serde(default = "default_ignore_diff_repos")]
     pub ignore_diff_repos: Vec<String>,
     /// Maximum number of substantive (post-filter) changed files per input

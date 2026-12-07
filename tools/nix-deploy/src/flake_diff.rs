@@ -40,7 +40,12 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Configuration controlling lockfile ignore matching and post-filter collapse thresholds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffConfig {
-    /// Repository identifiers (`owner/repo`, matched case-insensitively) to mark ignored.
+    /// Repository patterns (case-insensitive) to mark ignored.
+    ///
+    /// Supported forms:
+    /// - `owner/repo` — exact match on `repo_id`
+    /// - `owner/*` — wildcard matching any `owner/<repo>` under `owner`
+    /// - `github:owner/repo` or `github:owner/*` — same, restricted to GitHub sources
     pub ignore_repos: Vec<String>,
     /// Collapse an input diff when more than this many non-filtered files remain.
     pub max_diff_files: usize,
@@ -59,11 +64,65 @@ impl Default for DiffConfig {
 }
 
 impl DiffConfig {
-    /// Return `true` when `repo_id` matches any configured ignore entry (case-insensitively).
-    fn is_ignored(&self, repo_id: &str) -> bool {
+    /// Return `true` when `(source, repo_id)` matches any configured ignore pattern.
+    fn is_ignored(&self, source: &InputSource, repo_id: &str) -> bool {
         self.ignore_repos
             .iter()
-            .any(|ignored| ignored.eq_ignore_ascii_case(repo_id))
+            .any(|pattern| matches_ignore_pattern(pattern, source, repo_id))
+    }
+}
+
+/// Match a single `ignore_repos` pattern against an input's source and `repo_id`.
+fn matches_ignore_pattern(pattern: &str, source: &InputSource, repo_id: &str) -> bool {
+    let pattern = pattern.trim();
+    if pattern.is_empty() {
+        return false;
+    }
+
+    // Optional `github:` prefix restricts matching to GitHub-hosted inputs so a
+    // third-party forge (e.g. GitLab) with the same owner cannot bypass review.
+    let pattern = if let Some(rest) = strip_ascii_prefix(pattern, "github:") {
+        if !is_github_source(source) {
+            return false;
+        }
+        rest
+    } else {
+        pattern
+    };
+
+    if let Some(owner_pattern) = pattern.strip_suffix("/*") {
+        if owner_pattern.is_empty() || owner_pattern.contains('/') {
+            return false;
+        }
+        let Some((repo_owner, repo_name)) = repo_id.split_once('/') else {
+            return false;
+        };
+        return !repo_name.is_empty()
+            && !repo_name.contains('/')
+            && repo_owner.eq_ignore_ascii_case(owner_pattern);
+    }
+
+    pattern.eq_ignore_ascii_case(repo_id)
+}
+
+/// Strip an ASCII prefix case-insensitively without allocating.
+fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    // `.get(..prefix.len())` safely checks UTF-8 char boundaries before slicing.
+    let head = text.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &text[prefix.len()..])
+}
+
+/// Return `true` when `source` originates from GitHub (`type = "github"` or a GitHub HTTPS tarball).
+fn is_github_source(source: &InputSource) -> bool {
+    match source {
+        InputSource::GitHub { .. } => true,
+        InputSource::Tarball { url } => split_http_url(url).is_some_and(|(scheme, host, _)| {
+            scheme == "https"
+                && (host.eq_ignore_ascii_case("github.com")
+                    || host.eq_ignore_ascii_case("api.github.com"))
+        }),
+        InputSource::Other { .. } => false,
     }
 }
 
@@ -833,7 +892,7 @@ fn insert_change(
     }
 
     let compare_url = build_compare_url(&primary.source, old_rev.as_deref(), new_rev.as_deref());
-    let is_ignored = cfg.is_ignored(&primary.repo_id);
+    let is_ignored = cfg.is_ignored(&primary.source, &primary.repo_id);
 
     dedup.insert(
         key,
@@ -2274,6 +2333,178 @@ mod tests {
             .find(|c| c.repo_id == "xddxdd/nix-cachyos-kernel")
             .unwrap();
         assert!(cachy.is_ignored);
+    }
+
+    #[test]
+    fn ignore_patterns_support_owner_wildcards_and_github_prefix() {
+        let gh_ganbot = InputSource::GitHub {
+            owner: "Baughn".to_string(),
+            repo: "ganbot".to_string(),
+        };
+        let gh_dessplay = InputSource::GitHub {
+            owner: "baughn".to_string(),
+            repo: "dessplay".to_string(),
+        };
+        let gh_tarball = InputSource::Tarball {
+            url: "https://github.com/Baughn/tool/archive/main.tar.gz".to_string(),
+        };
+        let gh_api_tarball = InputSource::Tarball {
+            url: "https://api.github.com/repos/baughn/tool/tarball/main".to_string(),
+        };
+        let gh_http_tarball = InputSource::Tarball {
+            url: "http://github.com/Baughn/tool/archive/main.tar.gz".to_string(),
+        };
+        let flakehub_tarball = InputSource::Tarball {
+            url: "https://flakehub.com/f/Baughn/tool/0.1".to_string(),
+        };
+        let gitlab = InputSource::Other {
+            kind: "gitlab".to_string(),
+        };
+
+        let gh_wildcard_cfg = DiffConfig {
+            ignore_repos: vec!["github:Baughn/*".to_string()],
+            max_diff_files: DEFAULT_MAX_DIFF_FILES,
+        };
+        assert!(gh_wildcard_cfg.is_ignored(&gh_ganbot, "Baughn/ganbot"));
+        assert!(gh_wildcard_cfg.is_ignored(&gh_dessplay, "baughn/dessplay"));
+        assert!(gh_wildcard_cfg.is_ignored(&gh_tarball, "Baughn/tool"));
+        assert!(gh_wildcard_cfg.is_ignored(&gh_api_tarball, "baughn/tool"));
+
+        // Non-HTTPS or non-GitHub sources must not match a `github:` pattern.
+        assert!(!gh_wildcard_cfg.is_ignored(&gh_http_tarball, "Baughn/tool"));
+        assert!(!gh_wildcard_cfg.is_ignored(&flakehub_tarball, "Baughn/tool"));
+        assert!(!gh_wildcard_cfg.is_ignored(&gitlab, "Baughn/tool"));
+
+        // Different owner, swapped owner/repo, or empty repo name must not match.
+        assert!(!gh_wildcard_cfg.is_ignored(&gh_ganbot, "Baughn-other/ganbot"));
+        assert!(!gh_wildcard_cfg.is_ignored(&gh_ganbot, "other/Baughn"));
+        assert!(!gh_wildcard_cfg.is_ignored(&gh_ganbot, "Baughn/"));
+        assert!(!gh_wildcard_cfg.is_ignored(&gh_ganbot, "Baughn"));
+        assert!(!gh_wildcard_cfg.is_ignored(&gh_ganbot, "Baughn/a/b"));
+
+        // Unprefixed `owner/*` matches across sources (case-insensitively).
+        let any_source_wildcard = DiffConfig {
+            ignore_repos: vec!["baughn/*".to_string()],
+            max_diff_files: DEFAULT_MAX_DIFF_FILES,
+        };
+        assert!(any_source_wildcard.is_ignored(&gh_ganbot, "Baughn/ganbot"));
+        assert!(any_source_wildcard.is_ignored(&flakehub_tarball, "Baughn/tool"));
+        assert!(any_source_wildcard.is_ignored(&gitlab, "Baughn/tool"));
+
+        // `github:owner/repo` exact match is restricted to GitHub.
+        let gh_exact = DiffConfig {
+            ignore_repos: vec!["GitHub:Baughn/ganbot".to_string()],
+            max_diff_files: DEFAULT_MAX_DIFF_FILES,
+        };
+        assert!(gh_exact.is_ignored(&gh_ganbot, "Baughn/ganbot"));
+        assert!(!gh_exact.is_ignored(&gh_dessplay, "baughn/dessplay"));
+        assert!(!gh_exact.is_ignored(&gitlab, "Baughn/ganbot"));
+
+        // Malformed patterns never match anything.
+        let malformed = DiffConfig {
+            ignore_repos: vec![
+                "".to_string(),
+                "   ".to_string(),
+                "/*".to_string(),
+                "a/b/*".to_string(),
+                "github:".to_string(),
+                "github:/*".to_string(),
+            ],
+            max_diff_files: DEFAULT_MAX_DIFF_FILES,
+        };
+        assert!(!malformed.is_ignored(&gh_ganbot, "Baughn/ganbot"));
+        assert!(!malformed.is_ignored(&gh_ganbot, "a/b/c"));
+    }
+
+    #[test]
+    fn diff_lockfiles_ignores_github_owner_wildcard_but_reviews_other_forges() {
+        let old_lock = r#"{
+  "nodes": {
+    "root": { "inputs": {} },
+    "ganbot": {
+      "locked": {
+        "owner": "Baughn", "repo": "ganbot",
+        "rev": "1111111111111111111111111111111111111111",
+        "narHash": "sha256-old1=", "type": "github"
+      }
+    },
+    "dessplay": {
+      "locked": {
+        "owner": "baughn", "repo": "dessplay",
+        "rev": "2222222222222222222222222222222222222222",
+        "narHash": "sha256-old2=", "type": "github"
+      }
+    },
+    "spoof": {
+      "locked": {
+        "owner": "Baughn", "repo": "spoof",
+        "rev": "3333333333333333333333333333333333333333",
+        "narHash": "sha256-old3=", "type": "gitlab"
+      }
+    },
+    "crane": {
+      "locked": {
+        "owner": "ipetkov", "repo": "crane",
+        "rev": "4444444444444444444444444444444444444444",
+        "narHash": "sha256-old4=", "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}"#;
+        let new_lock = r#"{
+  "nodes": {
+    "root": { "inputs": {} },
+    "ganbot": {
+      "locked": {
+        "owner": "Baughn", "repo": "ganbot",
+        "rev": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "narHash": "sha256-new1=", "type": "github"
+      }
+    },
+    "dessplay": {
+      "locked": {
+        "owner": "baughn", "repo": "dessplay",
+        "rev": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "narHash": "sha256-new2=", "type": "github"
+      }
+    },
+    "spoof": {
+      "locked": {
+        "owner": "Baughn", "repo": "spoof",
+        "rev": "cccccccccccccccccccccccccccccccccccccccc",
+        "narHash": "sha256-new3=", "type": "gitlab"
+      }
+    },
+    "crane": {
+      "locked": {
+        "owner": "ipetkov", "repo": "crane",
+        "rev": "dddddddddddddddddddddddddddddddddddddddd",
+        "narHash": "sha256-new4=", "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}"#;
+
+        let cfg = DiffConfig {
+            ignore_repos: vec!["github:Baughn/*".to_string()],
+            max_diff_files: DEFAULT_MAX_DIFF_FILES,
+        };
+        let changes = diff_lockfiles(old_lock, new_lock, &cfg).unwrap();
+
+        let by_name = |name: &str| {
+            changes
+                .iter()
+                .find(|c| c.names.iter().any(|n| n == name))
+                .unwrap_or_else(|| panic!("expected {name}"))
+        };
+        assert!(by_name("ganbot").is_ignored);
+        assert!(by_name("dessplay").is_ignored);
+        assert!(!by_name("spoof").is_ignored);
+        assert!(!by_name("crane").is_ignored);
     }
 
     #[test]

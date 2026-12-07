@@ -31,7 +31,7 @@ supply-chain/breaking changes, and `./push.sh` before rebooting.
   `jj op restore` on abort, and offer pushing `master` before a local reboot or
   on exit.
 - Speculative background `nix flake update` that never mutates `./flake.lock`
-  until accepted, plus asynchronous diff fetching for non-core changed flake
+  until accepted, plus asynchronous diff fetching for non-ignored changed flake
   inputs while `nix build` runs in parallel.
 - Conservative filtering of pure version/hash bump hunks (toggleable) and a
   post-filter changed-file cap (default 60, expandable) so human review stays
@@ -92,6 +92,7 @@ ignore_diff_repos = [
     "nix-community/nixpkgs.lib",
     "nix-community/home-manager",
     "nix-darwin/nix-darwin",
+    "github:Baughn/*",
 ]
 max_diff_files = 60
 
@@ -104,10 +105,12 @@ local = true                   # activate via sudo, no ssh; deploys last
 order = 2
 ```
 
-- `ignore_diff_repos`: repositories (`owner/repo`, case-insensitive, including
-  FlakeHub URLs like `DeterminateSystems/nixpkgs-weekly`) skipped when fetching
-  input diffs. High-churn core inputs live here; everything else is fetched and
-  reviewed.
+- `ignore_diff_repos`: repository patterns (case-insensitive) skipped when
+  fetching input diffs. Supports exact `owner/repo` (including FlakeHub URLs
+  like `DeterminateSystems/nixpkgs-weekly`), owner wildcards `owner/*`, and an
+  optional `github:` prefix (e.g. `github:Baughn/*`) to restrict matching to
+  GitHub-hosted inputs. High-churn core inputs and Baughn's own repos live here;
+  everything else is fetched and reviewed.
 - `max_diff_files`: post-filter substantive changed-file threshold above which
   an input's diff starts collapsed in the TUI (expandable with `e`).
 
@@ -146,7 +149,7 @@ A full-width 3-line header samples Linux telemetry every 500 ms:
    temp directory).
    - While running: `[y]` queues auto-apply when ready, `[n]` skips, `[q]` quits.
    - If up to date: auto-dismisses and starts building.
-   - If inputs changed: lists bumped inputs (tagged `[core]` vs `[review]`) and
+   - If inputs changed: lists bumped inputs (tagged `[skip]` vs `[review]`) and
      prompts `[y] Apply & build` / `[n] Skip & build` / `[q] Quit`.
    - On accept: records `pre_bump_op_id` (`jj op log`), atomically replaces
      `./flake.lock`, squashes into a mutable `"Bumps"` parent or creates a new
