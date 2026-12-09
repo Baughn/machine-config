@@ -47,6 +47,13 @@ STATUS_RENEW_FAILED = 10 * 60.0
 KEEP_TURN_LOGS = 50
 BUFFER_CONTEXT = 50  # context-only messages kept for the next turn; history has the rest
 IDLE_CHECK = 60.0
+# A usage limit refused a turn: hold the queue, then retry. With a reset time, until a
+# minute after it; without, back off from LIMIT_BACKOFF, doubling up to LIMIT_BACKOFF_MAX.
+LIMIT_MARGIN = 60.0
+LIMIT_BACKOFF = 300.0
+LIMIT_BACKOFF_MAX = 3600.0
+LIMIT_RETRY_NOTE = ("(A usage limit cut off your last turn on the messages below; this is the retry. "
+                    "Check what you already did before redoing it.)")
 # Exit status asking systemd for a restart onto a newly deployed bridge (agent-channel.nix).
 RESTART_EXIT = 75
 HANDOFF_TIMEOUT = 600.0
@@ -239,6 +246,9 @@ class Bridge:
         self.fresh = True  # the next turn is the session's first
         self.handoff = False
         self.retry_at = 0.0
+        self.limited_until: float | None = None  # a usage limit holds turns until then
+        self.limit_backoff = 0.0  # the last backoff without a reset time; 0: none yet
+        self.limit_retry = False  # the next turn retries one a usage limit refused
         self.schedules = Schedules(config.state / "schedules.json")
         self.spool_dir = config.state / "triggers"
         self.spool_queued: set[Path] = set()  # files in the buffer; seen again after a restart
@@ -395,7 +405,8 @@ class Bridge:
                 await self.maybe_rollover()
             except Exception:
                 log.exception("session rollover failed")
-            while not self.paused and not self.breaker.tripped and any(e.trigger for e in self.buffer):
+            while (not self.paused and not self.breaker.tripped and not self.limit_holds()
+                   and any(e.trigger for e in self.buffer)):
                 try:
                     await self.one_turn()
                 except Exception:
@@ -408,11 +419,23 @@ class Bridge:
                 self.restart_requested = True
                 return
 
+    def limit_holds(self) -> bool:
+        """A usage limit holds turns (queued messages wait for its reset)."""
+        if self.limited_until is None:
+            return False
+        if self.clock() < self.limited_until:
+            return True
+        self.limited_until = None
+        self.changed()
+        return False
+
     def sleep_time(self) -> float:
         if self.paused or self.breaker.tripped:
             return IDLE_CHECK
         now = self.clock()
         wait = IDLE_CHECK
+        if self.limited_until is not None:
+            wait = min(wait, max(0.5, self.limited_until - now))
         due = self.schedules.next_due()
         if due is not None:
             wait = min(wait, max(0.0, due - now))
@@ -490,6 +513,7 @@ class Bridge:
         wake later; a mention the agent already read with irc_read doesn't."""
         irc = self.irc
         if (irc is None or not irc.config.wake_on_mention or self.paused or self.breaker.tripped
+                or self.limited_until is not None
                 or any(e.source == IRC_SOURCE for e in self.buffer)):
             return
         mention = irc.pending_mention()
@@ -735,6 +759,7 @@ class Bridge:
             case "resume":
                 self.paused = False
                 self.breaker.reset()
+                self.limited_until = None
                 self.changed()
                 await self.say(f"▶ {self.config.id} resumed by {who}.", message.id)
                 self.wake.set()
@@ -766,6 +791,8 @@ class Bridge:
             state += ", paused"
         if self.breaker.tripped:
             state += f", circuit breaker tripped ({self.breaker.tripped})"
+        if self.limited_until is not None:
+            state += f", held by a usage limit until {stamp(self.limited_until)}"
         if self.handoff:
             state += " (writing its handoff notes)"
         if self.irc is not None:
@@ -845,6 +872,8 @@ class Bridge:
                                   f"{int(max(0.0, due - now) // 60)} min"})
         if self.breaker.tripped:
             state, level = f"circuit breaker tripped ({self.breaker.tripped})", "alert"
+        elif self.limited_until is not None and status is None:
+            state, level = f"usage limit; retrying {stamp(self.limited_until)}", "warn"
         elif self.paused:
             state, level = f"paused; {state}", "warn"
         else:
@@ -890,6 +919,8 @@ class Bridge:
                 text = f"Waiting for approval: {self.topic or self.status.requester}"
         else:
             text = "Paused" if self.paused else "Idle"
+            if self.limited_until is not None and not self.paused:
+                text = f"Usage limit; retrying {time.strftime('%H:%M UTC', time.gmtime(self.limited_until))}"
             due = self.schedules.next_due()
             if due is not None:
                 when = "%H:%M UTC" if due - now < 20 * 3600 else "%a %d %b %H:%M UTC"
@@ -993,6 +1024,10 @@ class Bridge:
             prompt = turn_prompt(lines, None if self.turn_thread is None
                                  else (self.turn_thread, thread_name),
                                  todos_line(await self.open_todos() or []))
+            if self.limit_retry:
+                prompt = LIMIT_RETRY_NOTE + "\n\n" + prompt
+                self.limit_retry = False
+            was_fresh = self.fresh
             if self.fresh:
                 prompt = new_session_preamble(self.read_handoff(), await self.board_briefing()) + prompt
                 self.fresh = False
@@ -1012,11 +1047,21 @@ class Bridge:
                     pending.cancel("the turn ended")
             self.last_turn = self.clock()
             self.last_error = None if result.interrupted else result.error
-            self.consumed(entries)
+            limited = result.limited and not (result.interrupted or self.stopping)
+            if limited:
+                self.hold_for_limit(result, entries, omitted)
+                self.fresh = self.fresh or was_fresh
+            else:
+                self.limit_backoff = 0.0
+                self.consumed(entries)
             await self.mark_unanswered()
             self.save_session(result.session_id or self.session_id)
             if result.interrupted or self.stopping:
                 final = "stopped"
+            elif limited:
+                final = "limited"
+                status.error = f"{result.error}; will retry {stamp(self.limited_until or self.clock())}"
+                status.log.append(f"error: {status.error}")
             elif result.error:
                 final = "error"
                 status.error = result.error
@@ -1035,6 +1080,20 @@ class Bridge:
             self.changed()
             with contextlib.suppress(Exception):
                 await self.chat.edit(self.status_id, status.render(self.clock(), final))
+
+    def hold_for_limit(self, result: TurnResult, entries: list[Entry], omitted: int) -> None:
+        """A usage limit refused the turn: queue its messages again and hold until the reset."""
+        now = self.clock()
+        if result.resets_at is not None and result.resets_at > now:
+            until = result.resets_at + LIMIT_MARGIN
+        else:
+            self.limit_backoff = min(LIMIT_BACKOFF_MAX, self.limit_backoff * 2 or LIMIT_BACKOFF)
+            until = now + self.limit_backoff
+        self.limited_until = until
+        self.limit_retry = True
+        self.buffer = entries + self.buffer
+        self.omitted += omitted
+        log.warning("usage limit: holding %d queued messages until %s", len(entries), stamp(until))
 
     async def board_briefing(self) -> str | None:
         if self.board is None:

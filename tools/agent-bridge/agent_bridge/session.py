@@ -40,15 +40,22 @@ class TurnResult:
     interrupted: bool = False
     cost_usd: float | None = None
     cache: str | None = None  # prompt-cache token counts, for the turn log
+    limited: bool = False  # a usage limit refused the turn: the bridge holds and retries it
+    resets_at: float | None = None  # when that limit resets, if the CLI said
 
 
 LIMIT_NAMES = {"five_hour": "5-hour", "seven_day": "weekly", "seven_day_opus": "weekly Opus",
                "seven_day_sonnet": "weekly Sonnet", "overage": "overage"}
 
 
+def is_limited(result: Any, limit: Any, assistant_error: str | None) -> bool:
+    """A usage limit (or plain rate limit) refused the turn."""
+    return limit is not None or assistant_error == "rate_limit" or result.api_error_status == 429
+
+
 def turn_error(result: Any, limit: Any, assistant_error: str | None, text: str) -> str:
     """Why a turn failed, readably: a usage limit with its reset time, else what the CLI said."""
-    if limit is not None or assistant_error == "rate_limit" or result.api_error_status == 429:
+    if is_limited(result, limit, assistant_error):
         what = "usage limit reached"
         if limit is not None and limit.rate_limit_type:
             what += f" ({LIMIT_NAMES.get(limit.rate_limit_type, limit.rate_limit_type)})"
@@ -555,12 +562,14 @@ class SdkSession:
                         text = " ".join(b.text for b in message.content if isinstance(b, TextBlock)).strip()
                 if isinstance(message, ResultMessage):
                     interrupted = message.terminal_reason in INTERRUPTED
-                    error = None
+                    error, limited = None, False
                     if message.is_error and not interrupted:
                         error = turn_error(message, limit, assistant_error, text)
+                        limited = is_limited(message, limit, assistant_error)
                         log.warning("turn failed: %s", error)
+                    resets_at = float(limit.resets_at) if limited and limit is not None and limit.resets_at else None
                     return TurnResult(message.session_id, error, interrupted, message.total_cost_usd,
-                                      cache_usage(message.usage))
+                                      cache_usage(message.usage), limited, resets_at)
             return TurnResult(None, "the session ended without a result")
         finally:
             self.start_drain()

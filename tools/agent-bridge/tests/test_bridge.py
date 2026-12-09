@@ -64,6 +64,48 @@ async def test_a_silent_turn_posts_nothing_else(harness: Harness) -> None:
     assert harness.chat.final(status_id(harness)).startswith("💤")
 
 
+async def test_a_usage_limit_holds_the_messages_and_retries_after_the_reset(harness: Harness) -> None:
+    resets = harness.clock.now + 1800
+
+    async def limited(session: FakeSession, prompt: str) -> TurnResult:
+        return TurnResult("session-1", error="usage limit reached (5-hour)", limited=True, resets_at=resets)
+
+    harness.session.script = limited
+    trigger = await harness.say(OWNER, "go", mention=True)
+    await run_turn(harness)
+    sid = status_id(harness)
+    assert harness.chat.final(sid).startswith("⏳")
+    assert "will retry" in harness.chat.final(sid)
+    assert harness.bridge.limit_holds()
+    assert [e.message.id for e in harness.bridge.buffer if e.trigger] == [trigger.id]
+    assert harness.bridge.card(harness.clock.now)["state"].startswith("usage limit; retrying")
+    assert 0 < harness.bridge.sleep_time() <= 60  # rechecks at least every minute
+    harness.clock.now = resets + 61
+    assert not harness.bridge.limit_holds()
+    harness.session.script = silent
+    await run_turn(harness)
+    assert harness.session.prompts[1].count("A usage limit cut off your last turn") == 1
+    assert f"[{trigger.id}]" in harness.session.prompts[1]
+    assert not harness.bridge.buffer
+
+
+async def test_a_usage_limit_without_a_reset_time_backs_off(harness: Harness) -> None:
+    async def limited(session: FakeSession, prompt: str) -> TurnResult:
+        return TurnResult("session-1", error="usage limit reached", limited=True)
+
+    harness.session.script = limited
+    await harness.say(OWNER, "go", mention=True)
+    waits = []
+    for _ in range(6):
+        await run_turn(harness)
+        waits.append(harness.bridge.limited_until - harness.clock.now)
+        harness.clock.now = harness.bridge.limited_until
+    assert waits == [300, 600, 1200, 2400, 3600, 3600]
+    harness.session.script = silent
+    await run_turn(harness)
+    assert harness.bridge.limit_backoff == 0
+
+
 async def test_errors(harness: Harness) -> None:
     async def failing(session: FakeSession, prompt: str) -> TurnResult:
         return TurnResult("session-1", error="api overloaded")

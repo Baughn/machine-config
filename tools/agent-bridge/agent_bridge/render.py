@@ -199,7 +199,7 @@ def render_post(args: dict[str, Any], *, owner_id: str, roots: Roots,
                     thread, new_thread)
 
 
-STATUS_LINE = re.compile(r"[⚙✓✗⏹💤] \S+ · working for ")
+STATUS_LINE = re.compile(r"[⚙✓✗⏹💤⏳] \S+ · working for ")
 
 
 def is_status(content: str) -> bool:
@@ -227,7 +227,7 @@ class Status:
     def render(self, now: float, final: str | None = None) -> str:
         elapsed = int(now - self.started)
         clock = f"{elapsed // 60:02d}:{elapsed % 60:02d}"
-        head = {None: "⚙", "done": "✓", "error": "✗", "stopped": "⏹", "silent": "💤"}[final]
+        head = {None: "⚙", "done": "✓", "error": "✗", "stopped": "⏹", "silent": "💤", "limited": "⏳"}[final]
         lines = [f"{head} {self.identity} · working for {self.requester} · {clock}"]
         if self.last:
             lines.append(f"  last: {self.last}")

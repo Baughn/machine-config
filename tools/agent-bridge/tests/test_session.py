@@ -70,6 +70,7 @@ async def test_a_usage_limit_says_so_and_when_it_resets() -> None:
     session.client = LimitedClient()
     turn = await asyncio.wait_for(session.turn("hello"), 1)
     assert turn.error == "usage limit reached (5-hour), resets 2026-10-05 17:00 UTC"
+    assert turn.limited and turn.resets_at == 1791219600
     await session.disconnect()
 
 
