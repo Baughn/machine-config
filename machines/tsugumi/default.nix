@@ -36,7 +36,6 @@ in
     ./hardware-configuration.nix
     ./secrets.nix
     ./lan.nix
-    ./dhcpcd.nix
     ./caddy.nix
     ./eln-handbook.nix
     ./rolebot.nix
