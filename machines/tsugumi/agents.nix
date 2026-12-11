@@ -24,6 +24,13 @@ let
     echo username=x-access-token
     echo "password=$(< ${config.age.secrets.agent-ea-pat.path})"
   '';
+  # The same PAT as GH_TOKEN for the gh CLI, so the lab agents can fork and open PRs
+  # (e.g. upstream fixes; Baughn, msg 1580916747333144586).
+  labGh = pkgs.writeShellScriptBin "gh" ''
+    GH_TOKEN="$(< ${config.age.secrets.agent-ea-pat.path})"
+    export GH_TOKEN
+    exec ${pkgs.gh}/bin/gh "$@"
+  '';
 
   labs = config.me.minecraft.labs;
   # Both lab agents' prompts: the role, then the lab's own names in lab-common.md.
@@ -86,7 +93,7 @@ let
     rcon.ask = [ ];
     # Long lab/client test loops need many agent round trips (Baughn, msg 1560278875378950235).
     limits.bot_streak = 60;
-    path = [ config.system.build.minecraft-lab-client ];
+    path = [ config.system.build.minecraft-lab-client labGh ];
     environment = {
       # git push to https://github.com/… authenticates with the PAT, no setup needed.
       GIT_CONFIG_COUNT = "1";
