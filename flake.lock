@@ -20,6 +20,23 @@
         "type": "github"
       }
     },
+    "combiner": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797123824,
+        "narHash": "sha256-RrbFVV/SqvfZGGxLk8imrP4VhvAhfyt0lBWuqjoeCkk=",
+        "path": "/home/svein/dev/combiner",
+        "type": "path"
+      },
+      "original": {
+        "path": "/home/svein/dev/combiner",
+        "type": "path"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1796168165,
@@ -348,6 +365,7 @@
     "root": {
       "inputs": {
         "agenix": "agenix",
+        "combiner": "combiner",
         "crane": "crane",
         "dessplay": "dessplay",
         "ganbot": "ganbot",

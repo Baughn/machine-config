@@ -20,6 +20,9 @@
     ganbot.url = "github:Baughn/ganbot";
     ganbot.inputs.nixpkgs.follows = "nixpkgs";
     ganbot.inputs.crane.follows = "crane";
+    # Local path: input for local build until combiner is pushed to GitHub.
+    combiner.url = "path:/home/svein/dev/combiner";
+    combiner.inputs.nixpkgs.follows = "nixpkgs";
     dessplay.url = "github:baughn/dessplay";
     dessplay.inputs.nixpkgs.follows = "nixpkgs";
     agenix.url = "github:ryantm/agenix";
@@ -28,7 +31,7 @@
     nix-index-database.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, nixpkgs-fast, nix-cachyos-kernel, home-manager, nix-darwin, crane, dessplay, ganbot, agenix, nix-index-database, ... }:
+  outputs = { self, nixpkgs, nixpkgs-fast, nix-cachyos-kernel, home-manager, nix-darwin, crane, combiner, dessplay, ganbot, agenix, nix-index-database, ... }:
   let
     system = "x86_64-linux";
 
@@ -158,7 +161,7 @@
     nixosMachines = builtins.mapAttrs
       (name: machine: nixpkgs.lib.nixosSystem {
         inherit system;
-        specialArgs = { inherit agenix dessplay ganbot; flakeSelf = self; };
+        specialArgs = { inherit agenix combiner dessplay ganbot; flakeSelf = self; };
         modules = commonModules ++ [
           { nixpkgs.overlays = [ nix-cachyos-kernel.overlays.default ]; }
         ] ++ machine.modules;

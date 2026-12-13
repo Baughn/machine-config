@@ -100,6 +100,12 @@
         reverse_proxy http://saya.local:8485
       }
 
+      combiner.brage.info {
+        import headers
+        import readonly-map
+        reverse_proxy http://saya.local:8486
+      }
+
       minecraft.brage.info {
         import headers
         reverse_proxy unix//run/caddy-static/http.sock
