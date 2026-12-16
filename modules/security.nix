@@ -51,6 +51,10 @@ in
       "af_802154" "ipx" "appletalk" "psnap" "p8023" "p8022"
       "can" "atm"
       "cramfs" "freevxfs" "jffs2" "hfs" "hfsplus" "udf"
+      # kTLS: CVE-2026-145930 "Dirty Wrap" local root (any user can autoload it
+      # via setsockopt(TCP_ULP)). Nothing here uses kTLS; Caddy does TLS in
+      # userspace. Keep blocked even after the kernel fix: unused attack surface.
+      "tls"
     ];
 
     # -- fail2ban --
