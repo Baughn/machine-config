@@ -268,6 +268,10 @@ in
       triggerSources.crash-analysis = crashTrigger;
       triggerSources.lab-handover = handoverTrigger;
       triggerWriters.lab-handover = [ labs.main.user labs.assistant.user ];
+      # trainmod-watch.timer (its own user unit, ~/agent/tools/trainmod-watch.py) wakes it only
+      # when a shippable trainmod release appears, instead of a 2-hourly turn (Baughn, msg 1582761611653816483).
+      triggerSources.trainmod-watch = "A new trainmod release looks shippable; the note has the details. "
+        + "Check it and ship it as you usually would.";
       permissionMode = "auto";
       # Pinned rather than the "opus" alias, so a model change is a deliberate
       # edit. Needs Claude Code >= 2.1.280, from nixpkgs-fast (see flake.nix).
