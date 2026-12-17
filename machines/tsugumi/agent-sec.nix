@@ -225,6 +225,8 @@ lib.mkIf ready {
       FLAKE_INPUTS = builtins.toJSON (lib.mapAttrs (_: input: input.rev or null) flakeSelf.inputs);
       # Names the owner of each accepted ssh key (Baughn, msg 1569406592380706879).
       SSH_KEY_OWNERS = builtins.toJSON (import ../../lib/ssh-keys.nix);
+      # Checked against the loaded modules in modules.json.
+      BLOCKED_MODULES = lib.concatStringsSep " " (lib.unique config.boot.blacklistedKernelModules);
       BUILT = builtins.toJSON { dessplay = "${dessplay.packages.${pkgs.stdenv.hostPlatform.system}.default}"; };
       # The store is read-only here; root would otherwise open the database itself.
       NIX_REMOTE = "daemon";

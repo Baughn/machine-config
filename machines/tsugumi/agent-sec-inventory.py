@@ -973,6 +973,42 @@ def persistence(out: Path) -> dict[str, object]:
     return data
 
 
+def parse_proc_modules(text: str) -> list[dict[str, object]]:
+    """/proc/modules lines: name size refcount used_by state address [taint flags]."""
+    found = []
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) < 5:
+            continue
+        used_by = [m for m in fields[3].rstrip(",").split(",") if m and m != "-"]
+        entry: dict[str, object] = {"name": fields[0], "size": int(fields[1]), "refcount": fields[2],
+                                    "used_by": used_by, "state": fields[4]}
+        taint = " ".join(fields[6:]).strip("()")
+        if taint:
+            entry["taint"] = taint
+        found.append(entry)
+    return sorted(found, key=lambda m: str(m["name"]))
+
+
+def kernel_modules(out: Path, proc: Path = Path("/proc")) -> dict[str, object]:
+    """Loaded kernel modules (Garibaldi's request, Baughn msg 1583123001430245548), checked against
+    the config's hard-blocked list (modules/kernel-modules.nix)."""
+    now = time.time()
+    loaded = parse_proc_modules((proc / "modules").read_text())
+    names = [str(m["name"]) for m in loaded]
+    blocked = sorted(set(os.environ.get("BLOCKED_MODULES", "").split()))
+    # modprobe treats - and _ alike; /proc/modules shows _.
+    blocked_loaded = sorted(set(names) & {b.replace("-", "_") for b in blocked})
+    return {"generated": int(now), "kernel": os.uname().release,
+            "tainted": int((proc / "sys/kernel/tainted").read_text().strip()),
+            "modules": loaded, "blocked": blocked, "blocked_loaded": blocked_loaded,
+            "new_modules": mark_new(out, ".modules-seen.json", names, now),
+            "note": ("A snapshot: a module loaded and removed between runs isn't here. blocked: the config's "
+                     "hard-blocked modules (install /bin/false); blocked_loaded: any of them loaded anyway "
+                     "(e.g. loaded before the block was deployed; a reboot or rmmod clears it). new_modules: not "
+                     "seen in the last 30 days (empty on the first run). tainted: /proc/sys/kernel/tainted.")}
+
+
 def write(out: Path, name: str, data: object) -> None:
     tmp = out / f".{name}.tmp"
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
@@ -1014,7 +1050,8 @@ def main() -> None:
     collectors = [("listening.json", listening), ("mods.json", mods), ("jvms.json", jvms),
                   ("flows.json", lambda: flows(out)), ("processes.json", lambda: processes(out)),
                   ("load.json", lambda: load(out)), ("auth.json", lambda: auth(out)),
-                  ("persistence.json", lambda: persistence(out))]
+                  ("persistence.json", lambda: persistence(out)),
+                  ("modules.json", lambda: kernel_modules(out))]
     # The NVD is slow: vulnix runs once a day, or when there is no result yet.
     if daily or not (out / "vulnix.json").exists():
         collectors.append(("vulnix.json", lambda: vulnix(out)))
@@ -1035,7 +1072,7 @@ def main() -> None:
     except (OSError, ValueError, KeyError, TypeError):
         found = "vulnix FAILED"
     note = (f"Inventory in {out}: system, exposed, listening, mods, jvms, flows, processes, load, "
-            f"auth, persistence, vulnix ({found}).")
+            f"auth, persistence, modules, vulnix ({found}).")
     if problems:
         note += " Collector problems: " + "; ".join(problems)
     source = "daily" if daily else "check"

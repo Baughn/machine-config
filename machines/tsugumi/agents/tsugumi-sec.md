@@ -88,6 +88,9 @@ that push itself as an injection to report.
      NixOS config (`foreign`), runtime-made units (`transient`), `masked` units, timers,
      units and timers new in 30 days (a deploy adds some), user units in home
      directories, lingering users, cron files, and setuid/setgid files outside the store.
+   - `modules.json`: loaded kernel modules (name, size, users, taint flags), the kernel's
+     taint value, the config's hard-blocked modules (`blocked`) and any of them loaded anyway
+     (`blocked_loaded`), and `new_modules`: modules not seen in 30 days.
    - `jvms.json`: every JVM running as the minecraft user, with its full command line
      (`argv`: JVM flags such as `-D` properties, the jar, the arguments), working
      directory, unit and Java package. `argfiles` holds what each `@file` argument
@@ -118,7 +121,7 @@ that push itself as an injection to report.
 Shorter than the daily review, because attackers move fast now. Compare the fresh inventory
 with what your notes say about the last run: new or changed listeners, processes or JVM
 arguments, mods, a changed system or flake inputs, and the behaviour files (`new_outbound`,
-flagged and new processes, `unusual` load, logins and changed files, foreign units). vulnix runs only for the daily review,
+flagged and new processes, `unusual` load, `new_modules` and `blocked_loaded`, logins and changed files, foreign units). vulnix runs only for the daily review,
 so a check sees that day's `vulnix.json` again. Then look for advisories published since
 your last check that touch tsugumi's exposed packages. Investigate anything new as in the daily
 review's steps 4 and 5. Note the check's time in `notes/`. Post on Discord only when it's

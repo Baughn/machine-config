@@ -356,5 +356,28 @@ class Persistence(unittest.TestCase):
             self.assertEqual((masked["foreign"], masked["masked"]), ([], ["m.service"]))
 
 
+class KernelModules(unittest.TestCase):
+    def test_parse_and_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp) / "proc"
+            (proc / "sys/kernel").mkdir(parents=True)
+            (proc / "modules").write_text(
+                "tls 155648 0 - Live 0x0000000000000000\n"
+                "zfs 6684672 12 - Live 0x0000000000000000 (POE)\n"
+                "spl 147456 1 zfs, Live 0x0000000000000000 (OE)\n")
+            (proc / "sys/kernel/tainted").write_text("12289\n")
+            out = Path(tmp) / "out"
+            out.mkdir()
+            with mock.patch.dict(os.environ, {"BLOCKED_MODULES": "tls af-802154"}):
+                got = inventory.kernel_modules(out, proc)
+            self.assertEqual([m["name"] for m in got["modules"]], ["spl", "tls", "zfs"])
+            self.assertEqual(got["modules"][0]["used_by"], ["zfs"])
+            self.assertEqual(got["modules"][2]["taint"], "POE")
+            self.assertNotIn("taint", got["modules"][1])
+            self.assertEqual(got["blocked_loaded"], ["tls"])
+            self.assertEqual(got["tainted"], 12289)
+            self.assertEqual(got["new_modules"], [])  # first run: baseline
+
+
 if __name__ == "__main__":
     unittest.main()
