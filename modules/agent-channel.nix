@@ -39,6 +39,17 @@ let
         description = "Which roster channel this identity lives in.";
       };
       tokenFile = lib.mkOption { type = lib.types.str; description = "The bot's Discord token (read by root via LoadCredential)."; };
+      backend = lib.mkOption {
+        type = lib.types.enum [ "claude" "agy" ];
+        default = "claude";
+        description = ''
+          claude: Claude Code through the Agent SDK. agy: Google's Antigravity CLI over ACP
+          (agent_bridge/acp_session.py), signed in once as the instance's user, with model set to
+          an agy model id such as gemini-4-neon-high. agy runs with --dangerously-skip-permissions
+          (Baughn, msg 1583540100166586616), so the OS user is the only boundary; allow, ask,
+          deny, permissionMode, skills, advisor, altModel and maxEffort don't apply.
+        '';
+      };
       claudeTokenFile = lib.mkOption {
         type = lib.types.str;
         default = cfg.claudeTokenFile;
@@ -300,8 +311,12 @@ let
     };
   };
 
+  isAgy = i: i.backend == "agy";
   configFile = name: i: toml.generate "agent-bridge-${name}.toml" (lib.filterAttrs (_: v: v != null) {
     id = name;
+    inherit (i) backend;
+    acp_command = if isAgy i then [ (lib.getExe pkgs.antigravity-cli) "acp" "--disable-telemetry" "--dangerously-skip-permissions" ] else null;
+    mcp_proxy = if isAgy i then lib.getExe pkgs.socat else null;
     inherit (i) workdir triggers approvers ask deny model fake limits;
     allow = i.allow ++ lib.optionals i.builtinTools [ "Bash(easel *)" "Bash(scratch *)" ];
     channel_id = roster.channels.${i.channel};
@@ -326,9 +341,9 @@ let
       sends_per_hour = i.irc.sendsPerHour;
     };
     ship = i.ship;
-    inherit (i) advisor;
-    max_effort = i.maxEffort;
-    alt_model = i.altModel;
+    advisor = if isAgy i then null else i.advisor;
+    max_effort = if isAgy i then "medium" else i.maxEffort;
+    alt_model = if isAgy i then null else i.altModel;
     alt_model_revert = i.altModelRevert;
     trigger_sources = i.triggerSources;
     unattended_sources = i.unattendedTriggers;
@@ -443,10 +458,9 @@ in
         StateDirectoryMode = "0700";
         RuntimeDirectory = "agent-bridge-${name}";
         RuntimeDirectoryMode = "0700";
-        LoadCredential = [
-          "discord-token:${i.tokenFile}"
-          "claude-token:${i.claudeTokenFile}"
-        ] ++ lib.optional (i.board != null && i.board.tokenFile != null) "board-token:${i.board.tokenFile}";
+        LoadCredential = [ "discord-token:${i.tokenFile}" ]
+          ++ lib.optional (!isAgy i) "claude-token:${i.claudeTokenFile}"
+          ++ lib.optional (i.board != null && i.board.tokenFile != null) "board-token:${i.board.tokenFile}";
         UMask = "0077";
         Restart = "on-failure";
         # Exit status 75: the bridge restarting itself onto a new deploy (below). Quick,

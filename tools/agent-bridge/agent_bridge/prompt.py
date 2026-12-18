@@ -12,6 +12,37 @@ def base_prompt() -> str:
     return resources.files("agent_bridge").joinpath("base-prompt.md").read_text()
 
 
+# The agy backend (acp_session) has no AskUserQuestion, no per-tool permission rules and no
+# post-tool notes: these base-prompt passages say what holds there instead.
+AGY_EDITS = (
+    ("A message addressed to you is\n  also announced after whatever tool you run next: read it and answer at a\n"
+     "  good stopping point, without waiting for the end of the work.",
+     "Check it now and then\n  during long work, and answer messages addressed to you at a good stopping point."),
+    ("say what you're about\n  to do and why, and ask permission with `AskUserQuestion`. Only approvers\n"
+     "  can answer it. Tool calls outside your permissions are sent to the\n"
+     "  approvers automatically; a denial comes back with the reason.",
+     "post what you're about\n  to do and why as a `question` mentioning `@baughn`, end your turn, and go\n"
+     "  ahead only once he has said yes. Your tools run without per-call approval,\n"
+     "  so this is on you."),
+    ("- Write shell commands out literally: full paths, no shell variables\n"
+     "  (`$X`), `$(…)` or backticks. Claude Code can't check those against your\n"
+     "  permissions, so every such command waits for an approver. Put anything\n"
+     "  longer in a script in `tools/` and run that.\n", ""),
+    ("which needs no approval:", "rather than `rm -r`:"),
+    ("Use it instead\n  of `rm -r`, which waits for an approver.", "Use it instead\n  of `rm -r`."),
+)
+
+
+def backend_base(config: Config) -> str:
+    base = base_prompt()
+    if config.backend == "agy":
+        for old, new in AGY_EDITS:
+            if old not in base:
+                raise ValueError(f"base-prompt.md changed; AGY_EDITS no longer matches {old[:40]!r}")
+            base = base.replace(old, new)
+    return base
+
+
 def roster_block(config: Config) -> str:
     roster = config.roster
     lines = ["## Roster", "", "Humans (only those currently holding the admin role are heard):"]
@@ -35,13 +66,12 @@ def roster_block(config: Config) -> str:
 
 def working_block(config: Config) -> str:
     """How to use subagents, the advisor and the effort tool, as far as this identity has them."""
-    lines = [
-        "## Working on bigger tasks",
-        "",
-        "- Subagents (the Agent tool) are for fanning out: broad searches, reading many files, "
-        "independent pieces of work. They report back to you and you do the posting; their "
-        "prompt tells them not to post.",
-    ]
+    lines = ["## Working on bigger tasks", ""]
+    if config.backend == "claude":
+        lines.append(
+            "- Subagents (the Agent tool) are for fanning out: broad searches, reading many files, "
+            "independent pieces of work. They report back to you and you do the posting; their "
+            "prompt tells them not to post.")
     if config.advisor:
         advisor = (
             "- The `advisor` tool shows your whole context to a second model for a different "
@@ -85,8 +115,8 @@ def working_block(config: Config) -> str:
         "- When you ask a human to choose between designs, give a table of *all* the options you "
         "considered, each with its pros and cons: include the ones you'd reject and the ones that "
         "would cost a design rule or break a gameplay goal, and say what they cost. Then give "
-        "your pick and why. Attach the table when it's long; `AskUserQuestion` can still offer "
-        "the top few as choices.")
+        "your pick and why. Attach the table when it's long"
+        + ("; `AskUserQuestion` can still offer the top few as choices." if config.backend == "claude" else "."))
     return "\n".join(lines)
 
 
@@ -126,7 +156,7 @@ to people; the board is the record others can find later.
 
 
 def system_prompt(config: Config) -> str:
-    base = base_prompt().replace("{name}", config.me.shown).replace("{id}", config.id)
+    base = backend_base(config).replace("{name}", config.me.shown).replace("{id}", config.id)
     parts = [base, roster_block(config), working_block(config)]
     if config.board is not None:
         parts.append(BOARD_BLOCK)

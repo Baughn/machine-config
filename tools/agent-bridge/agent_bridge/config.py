@@ -15,6 +15,7 @@ ROLES = ("owner", "admin", "agent")
 DEFAULT_MODEL = "default"  # the model tool's name for config.model (None: the CLI's default)
 MODES = ("default", "auto", "acceptEdits", "plan", "dontAsk")
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+BACKENDS = ("claude", "agy")  # Claude Code (session.SdkSession) or Antigravity over ACP (acp_session)
 BASE_EFFORT = "medium"  # every turn starts here; the default on Opus 5.5
 
 
@@ -141,6 +142,9 @@ class Config:
     irc: IrcConfig | None = None  # one IRC channel and the irc_read/irc_send tools (irc.py)
     limits: Limits = field(default_factory=Limits)
     fake: bool = False
+    backend: str = "claude"
+    acp_command: tuple[str, ...] = ()  # agy: the ACP server, e.g. agy acp --dangerously-skip-permissions
+    mcp_proxy: str | None = None  # agy: socat, which connects agy's stdio MCP to the bridge's socket
 
     @property
     def effort_levels(self) -> tuple[str, ...]:
@@ -298,6 +302,9 @@ def parse(data: dict[str, Any], state: Path) -> Config:
         board=_board(data.get("board")),
         sources=_sources_tools(data.get("sources")),
         irc=_irc(data.get("irc")),
+        backend=str(data.get("backend", "claude")),
+        acp_command=_strings(data, "acp_command"),
+        mcp_proxy=data.get("mcp_proxy") or None,
     )
     validate(config)
     return config
@@ -336,6 +343,13 @@ def validate(config: Config) -> None:
                           "for other turns, so IRC can't trip the breaker")
     if config.owner_only and (config.triggers != {"owner"} or config.approvers != {"owner"}):
         raise ConfigError("owner_only requires triggers = approvers = [owner]")
+    if config.backend not in BACKENDS:
+        raise ConfigError(f"backend must be one of {BACKENDS}")
+    if config.backend == "agy":
+        if not config.acp_command or not config.mcp_proxy:
+            raise ConfigError("the agy backend needs acp_command and mcp_proxy")
+        if config.advisor or config.alt_model or config.max_effort != BASE_EFFORT:
+            raise ConfigError("the agy backend has no advisor, model or effort tool")
     workdir = config.workdir.resolve()
     if workdir == Path.home().resolve() or workdir == Path("/"):
         raise ConfigError("the workdir must be a dedicated directory, never $HOME")

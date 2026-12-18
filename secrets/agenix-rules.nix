@@ -29,6 +29,7 @@ in
   "agent-tsugumi-minecraft-discord.age".publicKeys = [ svein tsugumi ];
   "agent-tsugumi-lab-discord.age".publicKeys = [ svein tsugumi ];
   "agent-tsugumi-lab-assistant-discord.age".publicKeys = [ svein tsugumi ];
+  "agent-neon-discord.age".publicKeys = [ svein tsugumi ];
   "agent-tsugumi-security-discord.age".publicKeys = [ svein tsugumi ];
   "agent-saya-discord.age".publicKeys = [ svein saya ];
   "agent-saya-printer-discord.age".publicKeys = [ svein saya ];

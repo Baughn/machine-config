@@ -30,7 +30,7 @@ def run(config: Config) -> None:
     from .bridge import RESTART_EXIT, Bridge
     from .discord_io import DiscordChat
     from .prompt import system_prompt
-    from .session import SdkSession
+    from .session import AgentSession, SdkSession
 
     check_workdir_settings(config.workdir)
     if config.fake:
@@ -38,7 +38,7 @@ def run(config: Config) -> None:
         asyncio.run(asyncio.Event().wait())
         return
     discord_token = credential("discord-token")
-    claude_token = credential("claude-token")
+    claude_token = credential("claude-token") if config.backend == "claude" else ""
     (config.state / "claude").mkdir(mode=0o700, exist_ok=True)
     chat = DiscordChat(config)
     prompt = system_prompt(config)
@@ -50,7 +50,17 @@ def run(config: Config) -> None:
         client = BoardClient(BoardConfig(config.board.socket, config.board.url, board_token))
         board = BoardTools(client, config.id, Roots((config.workdir, config.state), config.attachment_limit))
 
-    def session(bridge: Bridge) -> SdkSession:
+    def session(bridge: Bridge) -> AgentSession:
+        if config.backend == "agy":
+            from .acp_session import AcpSession
+            assert config.mcp_proxy is not None
+            return AcpSession(bridge, command=config.acp_command, workdir=config.workdir, state=config.state,
+                              model=config.model, system_prompt=prompt, mcp_proxy=config.mcp_proxy,
+                              rcon=config.rcon_root is not None, ask_agents=config.ask_agents,
+                              ship=config.ship is not None, board=board is not None,
+                              sources=config.sources is not None, read_channels=config.read_channels,
+                              irc=config.irc.channel if config.irc is not None else None,
+                              extra_dirs=tuple(d for d in config.extra_dirs if d != Path("/nix/store")))
         return SdkSession(bridge, workdir=config.workdir, state=config.state, cli_path=config.cli_path,
                           model=config.model, resume=None, system_prompt=prompt,
                           permission_mode=config.permission_mode, allow=config.allow,

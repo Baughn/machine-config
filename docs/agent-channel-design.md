@@ -1533,6 +1533,29 @@ Changes to existing config:
   (see The lab identity). *Done.*
 - saya: the `saya-agent` user, its clone and outbox (`machines/saya/agents.nix`). *Done.*
 
+### The ACP backend: Neon on agy (2026-12-18)
+
+Baughn asked for a Gemini agent on his subscription (msg 1583537055286427762), as a separate
+personality for review rounds and user-visible text: **Neon** (`neon`, tsugumi,
+`machines/tsugumi/agent-neon.nix`). The subscription works only in Google's own Antigravity
+CLI, so the bridge drives `agy acp` over ACP instead of Claude Code (`backend = "agy"`):
+
+- `agent_bridge/acp_session.py` implements `AgentSession` with a small hand-rolled ndjson
+  JSON-RPC client (agy extends the schema; a strict parser would refuse what we don't read).
+  session/new carries the system prompt as `_meta.antigravity.systemPrompt.append`, and the
+  model (`gemini-4-neon-high`; effort is part of the id) is chosen with set_config_option or
+  set_model, whichever the session offers. Quota errors count as usage limits (hold and retry).
+- The bridge tools are the same in-process MCP server; agy takes stdio MCP servers only, so the
+  bridge serves it on `<state>/mcp.sock` and agy starts `socat STDIO UNIX-CONNECT:<socket>`.
+- agy runs with `--dangerously-skip-permissions` (Baughn, msg 1583540100166586616): the `neon`
+  user and its unit (ProtectSystem=strict, own home only, read ACL on /srv/lab-git) are the
+  boundary. A permission request that comes anyway goes to the approvers as usual.
+- Claude-only parts drop out: allow/ask/deny, auto mode, AskUserQuestion, skills, subagents,
+  advisor, effort and model tools, the topic line, and the post-tool "message for you" note.
+  The base prompt's passages about them are swapped (`prompt.AGY_EDITS`).
+- Sign-in: `neon-login` (`sudo -u neon -H agy acp --login`) once; the token sits in
+  `~neon/.gemini/antigravity-cli` with the cloud-platform scope.
+
 ## Open questions
 
 - **Mid-turn delivery:** the contract test showed a mid-turn `query()` is
