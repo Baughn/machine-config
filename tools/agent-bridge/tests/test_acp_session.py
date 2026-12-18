@@ -106,6 +106,7 @@ async def test_a_turn_against_a_fake_agy(tmp_path: Path) -> None:
     new = messages[1]["params"]
     assert new["_meta"] == {"antigravity": {"systemPrompt": {"append": "You are Neon."}}}
     assert new["mcpServers"][0]["command"] == "/bin/socat"
+    assert new["mcpServers"][0]["timeoutSeconds"] == 3900
     assert "post" in messages[2]["mcp_tools"] and "board_search" in messages[2]["mcp_tools"]
     assert {"jsonrpc": "2.0", "id": 3, "method": "session/set_config_option",
             "params": {"sessionId": "s1", "configId": "model", "value": "gemini-4-neon-high"}} in messages

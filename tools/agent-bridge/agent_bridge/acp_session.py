@@ -32,7 +32,8 @@ log = logging.getLogger(__name__)
 PROTOCOL_VERSION = 1
 MCP_SOCKET = "mcp.sock"
 AUTH_METHOD = "oauth-personal"  # Log in with Google: Baughn's subscription
-REQUEST_TIMEOUT = 120.0  # everything but session/prompt, which runs as long as the turn
+REQUEST_TIMEOUT = 120.0
+MCP_TIMEOUT = 65 * 60  # as session.MCP_TOOL_TIMEOUT_MS for Claude Code  # everything but session/prompt, which runs as long as the turn
 QUOTA_WORDS = ("resource_exhausted", "quota", "rate limit", "rate-limit", "too many requests")
 QUOTA_STATUS = re.compile(r"\b(?:http|status|code)\W{0,3}429\b|\b429 too many", re.IGNORECASE)
 # agy names MCP tools mcp_bridge_<name> in its titles ("Run mcp_bridge_post"); allow the other spellings.
@@ -367,8 +368,12 @@ class AcpSession:
         log.info("agy: %s", json.dumps((init or {}).get("agentInfo")))
         params: dict[str, Any] = {
             "cwd": str(self.workdir),
+            # agy's MCP calls time out after 3 minutes; ask_agent waits up to an hour. agy's own
+            # mcp_config.json takes timeoutSeconds (Neon, msg 1583554546997788744); whether a
+            # session's server takes it too is checked live.
             "mcpServers": [{"name": "bridge", "command": self.mcp_proxy,
-                            "args": ["STDIO", f"UNIX-CONNECT:{socket}"], "env": []}],
+                            "args": ["STDIO", f"UNIX-CONNECT:{socket}"], "env": [],
+                            "timeoutSeconds": MCP_TIMEOUT}],
             # agy advertises _meta.antigravity.systemPrompt.append in its capabilities.
             "_meta": {"antigravity": {"systemPrompt": {"append": self.system_prompt}}},
         }

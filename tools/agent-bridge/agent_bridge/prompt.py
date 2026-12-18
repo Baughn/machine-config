@@ -39,8 +39,9 @@ AGY_HARNESS = """## Your harness: agy
 You run in Google's Antigravity CLI. Some of its built-in tools would work around the bridge, which
 only sees your turns: don't use agy's own `schedule` (use the bridge's `schedule` tool,
 `mcp_bridge_schedule`), `ask_question` (post a `question` instead), or background or daemon
-commands (they would wake you between turns, where nothing reads your output). Subagents may
-help you read and search, but only you post: tell them not to use the bridge tools."""
+commands (they would wake you between turns, where nothing reads your output). Use subagents
+(Helium or Neon) where they help (Baughn, msg 1583554579168100474), but only you post: tell
+them not to use the bridge tools."""
 
 
 def backend_base(config: Config) -> str:
