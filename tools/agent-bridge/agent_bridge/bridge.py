@@ -24,7 +24,7 @@ from .irc import IrcClient, IrcError
 from .limits import Breaker, Streak
 from .policy import (Attachment, Author, Command, Incoming, Kind, Route, command_applies,
                      STREAK_LIMIT, may_approve, mentioned, parse_command, route)
-from .prompt import HANDOFF_FILE, handoff_prompt, new_session_preamble, report_nudge, todos_line, turn_prompt
+from .prompt import HANDOFF_FILE, NEON, handoff_prompt, new_session_preamble, report_nudge, todos_line, turn_prompt
 from .render import (MAIN, ChatError, File, Outgoing, PostError, Roots, Status, answer_footer, approval_request, context_line,
                      digest_tool, is_status, question_text, render_post, settled, summarize_tool)
 from .schedule import Schedule, ScheduleError, Schedules, stamp
@@ -178,8 +178,8 @@ def advisor_off_note(config: Config) -> str:
     """What replaces the advisor while on the alternative model, for the model tool's reply."""
     if config.advisor is None:
         return ""
-    if "second-opinion" in config.skills:
-        return ". The advisor is off there; for a different perspective use the second-opinion skill (Gemini)"
+    if NEON in config.ask_agents:
+        return ". The advisor is off there; for a different perspective ask Neon (Gemini) with ask_agent"
     return ". The advisor is off there"
 
 

@@ -132,7 +132,6 @@ modules/
   nix-deploy.nix           # me.deploy.rebootPatterns: when deploy recommends boot over switch
   punch.nix                # Discord-authorized game access (see docs/punch-design.md)
   remote-builds.nix
-  second-opinion.nix       # me.secondOpinion: Gemini API second opinions for the agents (script + skill in second-opinion/)
   security.nix
   shell.nix
   ssh-auth.nix             # OTP-gated SSH password auth (currently unused)

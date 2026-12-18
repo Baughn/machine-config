@@ -438,8 +438,8 @@ def options_kwargs(*, workdir: Path, state: Path, cli_path: str | None, model: s
         env={"CLAUDE_CODE_OAUTH_TOKEN": token, "CLAUDE_CONFIG_DIR": str(state / "claude"),
              # ask_agent holds its tool call open for up to an hour.
              "MCP_TOOL_TIMEOUT": str(MCP_TOOL_TIMEOUT_MS),
-             # The longest a Bash call may be given: second-opinion can take 20 minutes on
-             # flex (Baughn, msg 1570619532744196169). The default stays 2 minutes.
+             # The longest a Bash call may be given: builds can take 20 minutes (asked for
+             # second-opinion on flex, Baughn, msg 1570619532744196169). Default 2 minutes.
              "BASH_MAX_TIMEOUT_MS": str(BASH_MAX_TIMEOUT_MS),
              # A background task's completion restarts the agent after its turn
              # has ended, where no turn reads its output (see SdkSession.drain).

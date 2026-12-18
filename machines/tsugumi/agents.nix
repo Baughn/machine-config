@@ -227,18 +227,7 @@ in
     # The queue's handovers: both lab users write, minecraft (ErisiAgent) reads.
     "d ${mergeHandover} 2770 root lab-agents -"
     "A+ ${mergeHandover} - - - - user:minecraft:r-x,default:user:minecraft:r-x"
-    # Second-opinion dirs must exist for their ACLs.
-    "d /var/lib/${labs.assistant.user}/agent/src 0700 ${labs.assistant.user} - -"
-    "d /var/lib/${labs.assistant.user}/agent/notes 0700 ${labs.assistant.user} - -"
   ];
-
-  # Gemini second opinions (modules/second-opinion.nix); Gemini reads what the asking agent can.
-  me.secondOpinion = {
-    enable = true;
-    agents.tsugumi-lab = { };
-    agents.tsugumi-lab-assistant = { };
-    agents.tsugumi-minecraft.exclude = [ "/home/minecraft/agent/notes/handoff.md" "/home/minecraft/builder/tools/control/target" ];
-  };
 
   me.agentChannel = {
     claudeTokenFile = config.age.secrets.agent-claude-token.path;

@@ -1370,7 +1370,7 @@ async def test_model_switch_needs_the_owner_and_reverts_after_idle(tmp_path: Pat
 
 
 async def test_no_advisor_on_the_alternative_model(tmp_path: Path) -> None:
-    h = Harness(tmp_path, alt_model=ALT, advisor="claude-opus-5-5", skills=["second-opinion"])
+    h = Harness(tmp_path, alt_model=ALT, advisor="claude-opus-5-5", ask_agents=["neon"])
     replies: list[str] = []
 
     async def switch(session: FakeSession, prompt: str) -> TurnResult:
@@ -1381,7 +1381,7 @@ async def test_no_advisor_on_the_alternative_model(tmp_path: Path) -> None:
     await h.say(OWNER, "@me use fable", mention=True)
     await run_turn(h)
     assert h.session.advisors == [None]
-    assert "second-opinion skill" in replies[0]
+    assert "ask Neon" in replies[0]
 
     # A restarted bridge turns it off in its new CLI too.
     second = Harness(tmp_path, alt_model=ALT, advisor="claude-opus-5-5")

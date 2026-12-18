@@ -36,7 +36,8 @@ def config_data(**overrides: Any) -> dict[str, Any]:
             "humans": {"baughn": {"discord_id": OWNER, "role": "owner"},
                        "alice": {"discord_id": ALICE, "role": "admin"}},
             "agents": {"tsugumi-minecraft": {"discord_id": ME, "description": "ops"},
-                       "tsugumi-lab": {"discord_id": LAB, "description": "lab"}},
+                       "tsugumi-lab": {"discord_id": LAB, "description": "lab"},
+                       "neon": {"discord_id": "102", "description": "gemini"}},
         },
     }
     data.update(overrides)

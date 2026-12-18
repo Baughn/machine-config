@@ -52,9 +52,6 @@ lib.mkIf ready {
   # Starting points from saya, read-only; the agent's own notes go in notes/ and tools/.
   systemd.tmpfiles.rules = [ "L+ ${workdir}/docs - - - - ${./agents/saya-client-docs}" ];
 
-  # Gemini second opinions (modules/second-opinion.nix); Gemini reads what the agent can.
-  me.secondOpinion.agents.${user} = { };
-
   me.agentChannel.instances.${user} = {
     inherit user workdir;
     channel = "main";
@@ -69,7 +66,7 @@ lib.mkIf ready {
     approvers = [ "owner" ];
     # Long lab/client test loops need many agent round trips (Baughn, msg 1560278875378950235).
     limits.bot_streak = 60;
-    askAgents = [ "saya" "tsugumi-lab" "tsugumi-lab-assistant" "tsugumi-minecraft" ];
+    askAgents = [ "saya" "tsugumi-lab" "tsugumi-lab-assistant" "tsugumi-minecraft" "neon" ];
     readChannels = true;  # Baughn, msg 1575836411242745957
     triggerSources.free-research = freeResearch.instruction;
     triggerTimers.free-research = freeResearch.calendar.saya-client;

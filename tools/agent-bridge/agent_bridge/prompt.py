@@ -7,6 +7,8 @@ from typing import Any
 
 from .config import BASE_EFFORT, Config
 
+NEON = "neon"  # the Gemini agent (machines/tsugumi/agent-neon.nix)
+
 
 def base_prompt() -> str:
     return resources.files("agent_bridge").joinpath("base-prompt.md").read_text()
@@ -91,8 +93,7 @@ def working_block(config: Config) -> str:
         if config.alt_model:
             # Baughn, msg 1570618171143229564.
             advisor += f" It's off while you run on {config.alt_model}"
-            advisor += (": use the second-opinion skill (Gemini) instead." if "second-opinion" in config.skills
-                        else ".")
+            advisor += (": ask Neon instead." if NEON in config.ask_agents else ".")
         lines.append(advisor)
     if len(config.effort_levels) > 1:
         lines.append(
@@ -108,6 +109,16 @@ def working_block(config: Config) -> str:
             "for it in this turn (the bridge refuses otherwise). Switch back to the default "
             "yourself when the work he asked for is done; if you don't, the bridge switches back "
             f"after {config.alt_model_revert / 3600:g} h without a turn.")
+    if NEON in config.ask_agents:
+        # Neon replaced the second-opinion and neon skills (Baughn, msg 1583570691750367415).
+        lines.append(
+            "- **Asking Neon.** Neon is Gemini, a differently trained model: ask it (`ask_agent`) for a "
+            "second opinion on a plan, design, diagnosis or risk, and for user-visible wording (messages, "
+            "tooltips, labels, handbook entries). Use it on tricky problems: when you're unsure, stuck or "
+            "going in circles, or about to commit to something costly. It can't read your files: push the "
+            "branch (/srv/lab-git or GitHub) or attach the files, and say what to look at. Give it the "
+            "code and the question, not your conclusion. It keeps context between questions, so say when "
+            "a question is new.")
     # Baughn, msg 1559346966389985442.
     lines.append(
         "- Suggestions are welcome: improvements, cleanup or refactoring, better tools, anything "
