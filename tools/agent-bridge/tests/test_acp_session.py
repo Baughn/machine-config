@@ -86,9 +86,13 @@ async def test_a_turn_against_a_fake_agy(tmp_path: Path) -> None:
     state = tmp_path / "state"
     state.mkdir()
     handlers = Handlers()
-    session = AcpSession(handlers, command=(sys.executable, str(Path(__file__).parent / "fake_agy.py"), str(seen)),  # type: ignore[arg-type]
+    mcp_config = tmp_path / "home" / "mcp_config.json"
+    mcp_config.parent.mkdir()
+    mcp_config.write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "keep": 1}))
+    session = AcpSession(handlers, command=(sys.executable, str(Path(__file__).parent / "fake_agy.py"),  # type: ignore[arg-type]
+                                            str(seen), str(mcp_config)),
                          workdir=tmp_path, state=state, model="gemini-4-neon-high", system_prompt="You are Neon.",
-                         mcp_proxy="/bin/socat", board=True)
+                         mcp_proxy="/bin/socat", board=True, mcp_config=mcp_config)
     await session.connect(None)
     try:
         result = await session.turn("hello")
@@ -105,8 +109,11 @@ async def test_a_turn_against_a_fake_agy(tmp_path: Path) -> None:
     assert methods[:3] == ["initialize", "session/new", None]  # None: the MCP look
     new = messages[1]["params"]
     assert new["_meta"] == {"antigravity": {"systemPrompt": {"append": "You are Neon."}}}
-    assert new["mcpServers"][0]["command"] == "/bin/socat"
-    assert new["mcpServers"][0]["timeoutSeconds"] == 3900
+    assert new["mcpServers"] == []
+    written = json.loads(mcp_config.read_text())
+    assert written["keep"] == 1 and written["mcpServers"]["other"] == {"command": "x"}
+    assert written["mcpServers"]["bridge"]["command"] == "/bin/socat"
+    assert written["mcpServers"]["bridge"]["timeoutSeconds"] == 3900
     assert "post" in messages[2]["mcp_tools"] and "board_search" in messages[2]["mcp_tools"]
     assert {"jsonrpc": "2.0", "id": 3, "method": "session/set_config_option",
             "params": {"sessionId": "s1", "configId": "model", "value": "gemini-4-neon-high"}} in messages
@@ -120,9 +127,9 @@ def fake_session(tmp_path: Path, handlers: Handlers) -> AcpSession:
     state = tmp_path / "state"
     state.mkdir(exist_ok=True)
     return AcpSession(handlers, command=(sys.executable, str(Path(__file__).parent / "fake_agy.py"),  # type: ignore[arg-type]
-                                         str(tmp_path / "seen.json")),
+                                         str(tmp_path / "seen.json"), str(tmp_path / "mcp_config.json")),
                       workdir=tmp_path, state=state, model="gemini-4-neon-high", system_prompt="p",
-                      mcp_proxy="/bin/socat")
+                      mcp_proxy="/bin/socat", mcp_config=tmp_path / "mcp_config.json")
 
 
 async def test_resume_ignores_the_replay_and_sets_the_model(tmp_path: Path) -> None:

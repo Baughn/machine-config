@@ -134,7 +134,7 @@ class AcpSession:
                  model: str | None, system_prompt: str, mcp_proxy: str, rcon: bool = False,
                  ask_agents: tuple[str, ...] = (), ship: bool = False, board: bool = False,
                  sources: bool = False, read_channels: bool = False, irc: str | None = None,
-                 extra_dirs: tuple[Path, ...] = ()) -> None:
+                 extra_dirs: tuple[Path, ...] = (), mcp_config: Path | None = None) -> None:
         self.handlers = handlers
         self.command = command
         self.workdir = workdir
@@ -143,6 +143,7 @@ class AcpSession:
         self.system_prompt = system_prompt
         self.mcp_proxy = mcp_proxy
         self.extra_dirs = extra_dirs
+        self.mcp_config = mcp_config or Path.home() / ".gemini" / "config" / "mcp_config.json"
         self.server_args: dict[str, Any] = dict(rcon=rcon, ask_agents=ask_agents, ship=ship, board=board,
                                                 sources=sources, read_channels=read_channels, irc=irc)
         self.proc: asyncio.subprocess.Process | None = None
@@ -352,8 +353,29 @@ class AcpSession:
             await self.disconnect()
             raise
 
+    def write_mcp_config(self, socket: Path) -> None:
+        """The bridge's MCP server in agy's global config, keeping any others there.
+
+        agy cancels MCP calls after 3 minutes, and ask_agent waits up to an hour. Only
+        mcp_config.json takes timeoutSeconds: on a server passed in session/new it is ignored
+        (live test, Neon msg 1583556509764161698)."""
+        path = self.mcp_config
+        try:
+            config = json.loads(path.read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            config = {}
+        if not isinstance(config, dict) or not isinstance(config.get("mcpServers"), dict):
+            config = {**(config if isinstance(config, dict) else {}), "mcpServers": {}}
+        config["mcpServers"]["bridge"] = {"command": self.mcp_proxy, "args": ["STDIO", f"UNIX-CONNECT:{socket}"],
+                                          "timeoutSeconds": MCP_TIMEOUT}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(config, indent=2) + "\n")
+        temporary.replace(path)
+
     async def start(self, resume: str | None) -> None:
         socket = await self.start_mcp()
+        self.write_mcp_config(socket)
         self.proc = await asyncio.create_subprocess_exec(
             *self.command, cwd=str(self.workdir), stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, limit=MAX_BUFFER_SIZE)
@@ -368,12 +390,8 @@ class AcpSession:
         log.info("agy: %s", json.dumps((init or {}).get("agentInfo")))
         params: dict[str, Any] = {
             "cwd": str(self.workdir),
-            # agy's MCP calls time out after 3 minutes; ask_agent waits up to an hour. agy's own
-            # mcp_config.json takes timeoutSeconds (Neon, msg 1583554546997788744); whether a
-            # session's server takes it too is checked live.
-            "mcpServers": [{"name": "bridge", "command": self.mcp_proxy,
-                            "args": ["STDIO", f"UNIX-CONNECT:{socket}"], "env": [],
-                            "timeoutSeconds": MCP_TIMEOUT}],
+            # The bridge server is in agy's mcp_config.json (write_mcp_config), not here.
+            "mcpServers": [],
             # agy advertises _meta.antigravity.systemPrompt.append in its capabilities.
             "_meta": {"antigravity": {"systemPrompt": {"append": self.system_prompt}}},
         }

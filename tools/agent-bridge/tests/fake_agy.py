@@ -52,7 +52,8 @@ while True:
     if method == "initialize":
         send({"id": ident, "result": {"protocolVersion": 1, "agentInfo": {"name": "fake"}}})
     elif method == "session/new":
-        server = params["mcpServers"][0]
+        with open(sys.argv[2]) as config:
+            server = json.load(config)["mcpServers"]["bridge"]
         socket_path = server["args"][1].removeprefix("UNIX-CONNECT:")
         seen.append({"mcp_tools": mcp_tools(socket_path)})
         send({"id": ident, "result": {"sessionId": "s1", "configOptions": [{
