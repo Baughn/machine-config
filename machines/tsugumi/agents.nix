@@ -86,7 +86,8 @@ let
     channel = "main";
     promptFile = labPrompt lab role;
     board.socket = "/run/agent-board/api.sock";
-    extraDirs = [ lab.mounts lab.handover lab.outboxDir "/srv/lab-git" mergeHandover ] ++ extraDirs;
+    # /srv/neon-work: Neon's clones, to pull its branches from (agent-neon.nix).
+    extraDirs = [ lab.mounts lab.handover lab.outboxDir "/srv/lab-git" mergeHandover "/srv/neon-work" ] ++ extraDirs;
     rcon.root = lab.mounts;
     # Any console command on its clones, without an approver or the classifier (Baughn,
     # msg 1558472455818055812: "Nothing there they couldn't do from the filesystem already").
@@ -96,9 +97,12 @@ let
     path = [ config.system.build.minecraft-lab-client labGh ];
     environment = {
       # git push to https://github.com/… authenticates with the PAT, no setup needed.
-      GIT_CONFIG_COUNT = "1";
+      GIT_CONFIG_COUNT = "2";
       GIT_CONFIG_KEY_0 = "credential.https://github.com.helper";
       GIT_CONFIG_VALUE_0 = "${labGitCredential}";
+      # Neon's clones are owned by neon; git refuses to fetch from them otherwise.
+      GIT_CONFIG_KEY_1 = "safe.directory";
+      GIT_CONFIG_VALUE_1 = "/srv/neon-work/*";
       # The lab's names, so shared tools needn't hardcode them (lab-common.md).
       MINECRAFT_LAB = lab.name;
       MINECRAFT_LAB_UNIT = lab.unit;

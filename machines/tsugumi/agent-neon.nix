@@ -12,6 +12,7 @@ let
   user = "neon";
   home = "/var/lib/neon";
   workdir = "${home}/agent";
+  work = "/srv/neon-work";
   discordToken = ../../secrets/agent-neon-discord.age;
   enabled = roster.agents ? neon && builtins.pathExists discordToken;
 
@@ -35,8 +36,15 @@ in
 
   environment.systemPackages = [ login ];
 
-  # Reads the lab agents' shared repos (branches to review); writes only its own home.
-  systemd.tmpfiles.rules = [ "A+ /srv/lab-git - - - - user:${user}:r-X,default:user:${user}:r-X" ];
+  # Reads the lab agents' shared repos (branches to review). Writes its own home and
+  # ${work}: clones it commits in, which the lab agents read and `git pull` from (Baughn,
+  # msg 1583595473380573296; for EA models, #803/#804). The default ACL keeps new files
+  # readable to lab-agents despite the bridge's 0077 umask.
+  systemd.tmpfiles.rules = [
+    "A+ /srv/lab-git - - - - user:${user}:r-X,default:user:${user}:r-X"
+    "d ${work} 0750 ${user} lab-agents -"
+    "A+ ${work} - - - - group:lab-agents:r-X,default:group:lab-agents:r-X"
+  ];
 
   # The board knows it by uid, as the lab agents.
   me.agentBoard.users = lib.mkIf enabled { ${user} = "neon"; };
@@ -52,7 +60,7 @@ in
       tokenFile = config.age.secrets.agent-neon-discord.path;
       promptFile = ./agents/neon.md;
       board.socket = "/run/agent-board/api.sock";
-      extraDirs = [ "/srv/lab-git" ];
+      extraDirs = [ "/srv/lab-git" work ];
       askAgents = [ "saya" "tsugumi-minecraft" "tsugumi-lab" "tsugumi-lab-assistant" ];
       # Baughn and the agents may ask it (review rounds come from agents); only Baughn approves.
       triggers = [ "owner" "agent" ];
@@ -60,14 +68,15 @@ in
       # Review rounds need many agent round trips (Baughn, msg 1583561179085672654).
       limits.bot_streak = 60;
       path = [ pkgs.git pkgs.jujutsu pkgs.ripgrep ];
-      environment.HOME = home;
+      # EA's Gradle build and its model previews (VoxelPreviewTest), as in the labs.
+      environment = { HOME = home; JDK25 = "${pkgs.jdk25}"; JDK21 = "${pkgs.jdk21}"; };
       # Its tools run unasked, so the unit is the whole boundary (hardening from Neon's own
       # review, msg 1583553089624080407).
       serviceConfig = {
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         ProtectHome = true;
-        ReadWritePaths = [ home ];
+        ReadWritePaths = [ home work ];
         PrivateTmp = true;
         PrivateDevices = true;
         PrivateIPC = true;
