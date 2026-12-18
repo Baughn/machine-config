@@ -88,8 +88,8 @@ in
       triggerTimers.wiki-lint = "Sun *-*-* 10:00:00";
       triggerThreads.wiki-lint = "Wiki lint";
       unattendedTriggers = [ "wiki-lint" ];
-      # Agents can trigger it, so a reply loop between two agents stops after a few turns.
-      limits.bot_streak = 8;
+      # Review rounds with Neon need many agent round trips (Baughn, msg 1583561179085672654).
+      limits.bot_streak = 60;
       ship = {
         unit = "agent-ship";
         inherit repo;

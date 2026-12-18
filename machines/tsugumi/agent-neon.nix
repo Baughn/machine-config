@@ -57,7 +57,8 @@ in
       # Baughn and the agents may ask it (review rounds come from agents); only Baughn approves.
       triggers = [ "owner" "agent" ];
       approvers = [ "owner" ];
-      limits.bot_streak = 8;
+      # Review rounds need many agent round trips (Baughn, msg 1583561179085672654).
+      limits.bot_streak = 60;
       path = [ pkgs.git pkgs.jujutsu pkgs.ripgrep ];
       environment.HOME = home;
       # Its tools run unasked, so the unit is the whole boundary (hardening from Neon's own
