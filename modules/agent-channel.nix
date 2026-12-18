@@ -8,6 +8,16 @@ let
   # Every agent can paint: the easel CLI and its skill come with each instance.
   easel = pkgs.callPackage ../tools/easel { };
   skillsOf = i: lib.optionalAttrs i.builtinTools { easel = ../tools/easel/skill; } // i.skills;
+  # tmpfiles adds skill links but never removes them: drop the links into the store that
+  # no longer name a configured skill (the agent's own skills aren't store links).
+  pruneSkills = i: pkgs.writeShellScript "prune-skills" ''
+    for link in ${i.workdir}/.claude/skills/*; do
+      [ -L "$link" ] || continue
+      case "$(readlink "$link")" in /nix/store/*) ;; *) continue ;; esac
+      case "''${link##*/}" in ${lib.concatStringsSep "|" (lib.attrNames (skillsOf i) ++ [ "__none__" ])}) continue ;; esac
+      rm -f "$link"
+    done
+  '';
   # Throwaway directories, deletable without an approval for rm -r.
   scratch = pkgs.callPackage ../tools/agent-scratch { };
   toml = pkgs.formats.toml { };
@@ -470,7 +480,9 @@ in
         RestartSec = "2s";
         RestartSteps = 5;
         RestartMaxDelaySec = "60s";
-      } // i.serviceConfig;
+      } // i.serviceConfig // {
+        ExecStartPre = [ "${pruneSkills i}" ] ++ lib.toList (i.serviceConfig.ExecStartPre or [ ]);
+      };
       # A deploy doesn't cut a running turn: the bridge sees its unit file change and
       # restarts itself between turns (agent_bridge/bridge.py, update_ready).
       restartIfChanged = false;
