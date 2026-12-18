@@ -38,6 +38,12 @@ def test_model_choice() -> None:
     assert model_choice(models, "b") == ("session/set_model", {"modelId": "b"})
     with pytest.raises(ToolError):
         model_choice({}, "b")
+    # agy 1.5.21: effort-suffixed ids in models, bare names in the model option.
+    agy = {"models": {"currentModelId": "n-medium", "availableModels": [{"modelId": "n-high"}, {"modelId": "n-medium"}]},
+           "configOptions": [{"id": "model", "category": "model", "currentValue": "n", "options": [{"value": "n"}]}]}
+    assert model_choice(agy, "n-high") == ("session/set_model", {"modelId": "n-high"})
+    assert model_choice({**agy, "models": {**agy["models"], "currentModelId": "n-high"}}, "n-high") is None
+    assert model_choice(agy, "n") is None
 
 
 def test_is_quota() -> None:

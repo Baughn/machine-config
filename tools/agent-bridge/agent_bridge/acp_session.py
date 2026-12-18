@@ -92,6 +92,15 @@ def usage_line(usage: Any) -> str | None:
 def model_choice(response: dict[str, Any], model: str) -> tuple[str, dict[str, Any]] | None:
     """How to select `model` in a session/new or session/load response: (method, params without
     sessionId), or None when it is already selected. Raises ToolError when it isn't offered."""
+    # agy lists model ids with their thinking level here (gemini-4-neon-high), while its "model"
+    # config option holds the bare names (gemini-4-neon) beside a separate thought_level option.
+    models = response.get("models")
+    if isinstance(models, dict):
+        if models.get("currentModelId") == model:
+            return None
+        offered = [m.get("modelId") for m in models.get("availableModels") or [] if isinstance(m, dict)]
+        if model in offered:
+            return "session/set_model", {"modelId": model}
     for option in response.get("configOptions") or []:
         if not isinstance(option, dict) or (option.get("category") != "model" and option.get("id") != "model"):
             continue
@@ -104,14 +113,6 @@ def model_choice(response: dict[str, Any], model: str) -> tuple[str, dict[str, A
         if values and model not in values:
             raise ToolError(f"agy doesn't offer {model}; it offers {', '.join(map(str, values))}")
         return "session/set_config_option", {"configId": option.get("id"), "value": model}
-    models = response.get("models")
-    if isinstance(models, dict):
-        if models.get("currentModelId") == model:
-            return None
-        offered = [m.get("modelId") for m in models.get("availableModels") or [] if isinstance(m, dict)]
-        if offered and model not in offered:
-            raise ToolError(f"agy doesn't offer {model}; it offers {', '.join(map(str, offered))}")
-        return "session/set_model", {"modelId": model}
     raise ToolError("agy's session has no model setting")
 
 
