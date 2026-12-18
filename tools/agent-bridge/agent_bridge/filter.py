@@ -9,6 +9,8 @@ PATTERNS = [
     ("age secret key", re.compile(r"AGE-SECRET-KEY-1[0-9A-Z]{20,}")),
     ("RCON password", re.compile(r"rcon\.password\s*=\s*\S")),
     ("Anthropic token", re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}")),
+    # Google OAuth access and refresh tokens: agy's sign-in (Neon) carries the cloud-platform scope.
+    ("Google OAuth token", re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}|\b1//[0-9A-Za-z_-]{30,}")),
     ("Discord token", re.compile(r"[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}")),
 ]
 

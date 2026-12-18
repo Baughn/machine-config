@@ -14,7 +14,6 @@ let
   workdir = "${home}/agent";
   discordToken = ../../secrets/agent-neon-discord.age;
   enabled = roster.agents ? neon && builtins.pathExists discordToken;
-  labs = config.me.minecraft.labs;
 
   # The subscription's sign-in, kept in ~neon/.gemini/antigravity-cli. agy prints a Google
   # URL; approve it and paste the code back.
@@ -61,13 +60,28 @@ in
       limits.bot_streak = 8;
       path = [ pkgs.git pkgs.jujutsu pkgs.ripgrep ];
       environment.HOME = home;
+      # Its tools run unasked, so the unit is the whole boundary (hardening from Neon's own
+      # review, msg 1583553089624080407).
       serviceConfig = {
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         ProtectHome = true;
         ReadWritePaths = [ home ];
         PrivateTmp = true;
+        PrivateDevices = true;
+        PrivateIPC = true;
+        ProtectProc = "invisible";
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        LockPersonality = true;
+        RestrictNamespaces = true;
         MemoryMax = "8G";
+        CPUQuota = "400%";
+        TasksMax = 512;
+        # The internet, not the LAN or WireGuard (saya, the labs). Loopback stays: agy talks to
+        # its own language server there, and resolved listens on 127.0.0.53.
+        IPAddressDeny = [ "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "100.64.0.0/10" "169.254.0.0/16" "fc00::/7" "fe80::/10" ];
       };
     };
   };

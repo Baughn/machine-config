@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -32,12 +33,16 @@ PROTOCOL_VERSION = 1
 MCP_SOCKET = "mcp.sock"
 AUTH_METHOD = "oauth-personal"  # Log in with Google: Baughn's subscription
 REQUEST_TIMEOUT = 120.0  # everything but session/prompt, which runs as long as the turn
-QUOTA_WORDS = ("resource_exhausted", "quota", "rate limit", "rate-limit", "too many requests", "429")
+QUOTA_WORDS = ("resource_exhausted", "quota", "rate limit", "rate-limit", "too many requests")
+QUOTA_STATUS = re.compile(r"\b(?:http|status|code)\W{0,3}429\b|\b429 too many", re.IGNORECASE)
+# agy names MCP tools mcp_bridge_<name> in its titles ("Run mcp_bridge_post"); allow the other spellings.
+BRIDGE_TITLE = re.compile(r"(?:mcp_{1,2}bridge_{1,2}|bridge[/:])([a-z_]+)")
 
 # ACP tool kinds -> the names the status card knows (render.summarize_tool, DIFF_TOOLS).
 KIND_NAMES = {"execute": "Bash", "edit": "Edit", "delete": "Edit", "move": "Edit", "read": "Read",
               "search": "Grep", "fetch": "WebFetch"}
 SHELL_KEYS = ("command", "CommandLine", "commandLine", "cmd")
+PATH_KEYS = ("file_path", "Path", "path", "AbsolutePath", "TargetFile")
 
 
 class AcpError(Exception):
@@ -55,8 +60,10 @@ class AcpError(Exception):
 
 def is_quota(error: Exception) -> bool:
     """A usage limit or rate limit refused the request."""
-    text = str(error).lower()
-    return (isinstance(error, AcpError) and error.code == 429) or any(w in text for w in QUOTA_WORDS)
+    if isinstance(error, AcpError) and error.code == 429:
+        return True
+    text = str(error.args[0]) if isinstance(error, AcpError) and error.args else str(error)
+    return any(w in text.lower() for w in QUOTA_WORDS) or bool(QUOTA_STATUS.search(text))
 
 
 def tool_display(update: dict[str, Any], bridge_tools: frozenset[str]) -> tuple[str, dict[str, Any]]:
@@ -64,10 +71,10 @@ def tool_display(update: dict[str, Any], bridge_tools: frozenset[str]) -> tuple[
     raw = update.get("rawInput")
     tool_input: dict[str, Any] = raw if isinstance(raw, dict) else {}
     title = str(update.get("title") or "")
-    # A bridge tool, under whatever prefix agy gives MCP tools (mcp__bridge__post, bridge/post, ...).
-    for word in title.replace("/", " ").replace(":", " ").replace("__", " ").split():
-        if word in bridge_tools:
-            return f"mcp__bridge__{word}", tool_input
+    # A bridge tool, by an explicit MCP prefix only: plain words (post, history) are common in titles.
+    for match in BRIDGE_TITLE.finditer(title):
+        if match.group(1) in bridge_tools:
+            return f"mcp__bridge__{match.group(1)}", tool_input
     kind = str(update.get("kind") or "")
     if kind == "execute":
         command = next((tool_input[k] for k in SHELL_KEYS if isinstance(tool_input.get(k), str)), title)
@@ -75,6 +82,7 @@ def tool_display(update: dict[str, Any], bridge_tools: frozenset[str]) -> tuple[
     if kind in KIND_NAMES:
         if not tool_input.get("file_path"):
             paths = [loc.get("path") for loc in update.get("locations") or [] if isinstance(loc, dict)]
+            paths += [tool_input[k] for k in PATH_KEYS if isinstance(tool_input.get(k), str)]
             if paths and paths[0]:
                 tool_input = {**tool_input, "file_path": paths[0]}
         return KIND_NAMES[kind], tool_input
@@ -101,6 +109,8 @@ def model_choice(response: dict[str, Any], model: str) -> tuple[str, dict[str, A
         offered = [m.get("modelId") for m in models.get("availableModels") or [] if isinstance(m, dict)]
         if model in offered:
             return "session/set_model", {"modelId": model}
+        if offered and not response.get("configOptions"):
+            raise ToolError(f"agy doesn't offer {model}; it offers {', '.join(map(str, offered))}")
     for option in response.get("configOptions") or []:
         if not isinstance(option, dict) or (option.get("category") != "model" and option.get("id") != "model"):
             continue
@@ -138,7 +148,8 @@ class AcpSession:
         self.reader: asyncio.Task[None] | None = None
         self.stderr: asyncio.Task[None] | None = None
         self.mcp: asyncio.Server | None = None
-        self.mcp_tasks: set[asyncio.Task[Any]] = set()
+        self.tasks: set[asyncio.Task[Any]] = set()  # MCP connections and permission answers
+        self.in_turn = False
         self.pending: dict[int, asyncio.Future[Any]] = {}
         self.next_id = 0
         self.write_lock = asyncio.Lock()
@@ -168,9 +179,10 @@ class AcpSession:
                     response = {"jsonrpc": "2.0", "id": message.get("id"),
                                 "error": {"code": -32603, "message": str(error) or type(error).__name__}}
                 if response is not None and "id" in message:
-                    async with lock:
-                        writer.write(json.dumps(response).encode() + b"\n")
-                        await writer.drain()
+                    with contextlib.suppress(ConnectionError):  # socat went away mid-call
+                        async with lock:
+                            writer.write(json.dumps(response).encode() + b"\n")
+                            await writer.drain()
 
             try:
                 while line := await reader.readline():
@@ -179,15 +191,23 @@ class AcpSession:
                     except json.JSONDecodeError:
                         log.warning("mcp: not JSON: %r", line[:200])
                         continue
-                    # Each request on its own: ask_agent holds its call open for up to an hour.
-                    task = asyncio.create_task(answer(message))
-                    tasks.add(task)
-                    task.add_done_callback(tasks.discard)
-            except (ConnectionError, asyncio.IncompleteReadError):
-                pass
+                    if not isinstance(message, dict):
+                        continue
+                    if message.get("method") == "tools/call":
+                        # Tool calls each on their own: ask_agent holds its call open for up to an hour.
+                        task = asyncio.create_task(answer(message))
+                        tasks.add(task)
+                        task.add_done_callback(tasks.discard)
+                    else:
+                        # The handshake, notifications and listings in order (initialized before tools/list).
+                        await answer(message)
+            except (ConnectionError, ValueError, asyncio.IncompleteReadError) as error:
+                log.warning("mcp: connection ended: %s", error)
             finally:
-                for task in tasks:
+                running = list(tasks)
+                for task in running:
                     task.cancel()
+                await asyncio.gather(*running, return_exceptions=True)
                 with contextlib.suppress(Exception):
                     await mcp.aclose()
                 writer.close()
@@ -195,19 +215,24 @@ class AcpSession:
         async def tracked(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             task = asyncio.current_task()
             if task is not None:
-                self.mcp_tasks.add(task)
-                task.add_done_callback(self.mcp_tasks.discard)
+                self.tasks.add(task)
+                task.add_done_callback(self.tasks.discard)
             await serve(reader, writer)
 
         self.mcp = await asyncio.start_unix_server(tracked, path=str(path), limit=MAX_BUFFER_SIZE)
-        path.chmod(0o600)
+        path.chmod(0o600)  # the state directory is 0700 already
         return path
 
     # -- JSON-RPC ---------------------------------------------------------------------
 
+    def alive(self) -> bool:
+        return (self.proc is not None and self.proc.returncode is None and self.proc.stdin is not None
+                and self.reader is not None and not self.reader.done())
+
     async def send(self, message: dict[str, Any]) -> None:
-        if self.proc is None or self.proc.stdin is None:
+        if not self.alive():
             raise ConnectionError("agy is not running")
+        assert self.proc is not None and self.proc.stdin is not None
         async with self.write_lock:
             self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
             await self.proc.stdin.drain()
@@ -227,32 +252,39 @@ class AcpSession:
         try:
             while line := await stdout.readline():
                 try:
-                    message = json.loads(line)
-                except json.JSONDecodeError:
-                    log.info("agy (not JSON): %s", line[:500].decode(errors="replace").rstrip())
-                    continue
-                if not isinstance(message, dict):
-                    continue
-                if "method" not in message:
-                    future = self.pending.get(message.get("id"))  # type: ignore[arg-type]
-                    if future is not None and not future.done():
-                        if "error" in message:
-                            error = message["error"] or {}
-                            future.set_exception(AcpError(int(error.get("code", 0)), str(error.get("message", "")),
-                                                          error.get("data")))
-                        else:
-                            future.set_result(message.get("result"))
-                elif "id" in message:
-                    asyncio.create_task(self.answer(message))
-                else:
-                    await self.notification(message["method"], message.get("params") or {})
+                    await self.dispatch(line)
+                except Exception:
+                    log.exception("handling agy's message failed: %r", line[:300])
         except Exception:
             log.exception("reading agy's output failed")
         finally:
-            code = self.proc.returncode if self.proc is not None else None
             for future in self.pending.values():
                 if not future.done():
-                    future.set_exception(ConnectionError(f"agy exited (status {code})"))
+                    future.set_exception(ConnectionError("agy exited"))
+
+    async def dispatch(self, line: bytes) -> None:
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            log.info("agy (not JSON): %s", line[:500].decode(errors="replace").rstrip())
+            return
+        if not isinstance(message, dict):
+            return
+        if "method" not in message:
+            future = self.pending.get(message.get("id"))  # type: ignore[arg-type]
+            if future is not None and not future.done():
+                if "error" in message:
+                    error = message["error"] or {}
+                    future.set_exception(AcpError(int(error.get("code", 0)), str(error.get("message", "")),
+                                                  error.get("data")))
+                else:
+                    future.set_result(message.get("result"))
+        elif "id" in message:
+            task = asyncio.create_task(self.answer(message))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+        else:
+            await self.notification(message["method"], message.get("params") or {})
 
     async def log_stderr(self, stderr: asyncio.StreamReader) -> None:
         while line := await stderr.readline():
@@ -283,13 +315,15 @@ class AcpSession:
         options = params.get("options") or []
         wanted = ("allow_once", "allow_always") if result.allow else ("reject_once", "reject_always")
         for kind in wanted:
-            option = next((o for o in options if isinstance(o, dict) and o.get("kind") == kind), None)
+            option = next((o for o in options if isinstance(o, dict) and o.get("kind") == kind
+                           and o.get("optionId")), None)
             if option is not None:
                 return {"outcome": {"outcome": "selected", "optionId": option["optionId"]}}
         return {"outcome": {"outcome": "cancelled"}}
 
     async def notification(self, method: str, params: dict[str, Any]) -> None:
-        if method != "session/update":
+        # Only a turn's own updates: session/load replays the history as updates first.
+        if method != "session/update" or not self.in_turn:
             return
         update = params.get("update") or {}
         kind = update.get("sessionUpdate")
@@ -301,10 +335,6 @@ class AcpSession:
             await self.maybe_finished(ident, update.get("status"))
         elif kind == "tool_call_update":
             await self.maybe_finished(ident, update.get("status"))
-        elif kind == "agent_message_chunk":
-            content = update.get("content") or {}
-            if content.get("type") == "text":
-                log.debug("agy says: %s", content.get("text", "")[:500])
 
     async def maybe_finished(self, ident: str, status: Any) -> None:
         if status in ("completed", "failed") and ident in self.tools:
@@ -313,6 +343,15 @@ class AcpSession:
     # -- AgentSession -----------------------------------------------------------------
 
     async def connect(self, resume: str | None) -> None:
+        """A new agy and session, or the given session loaded. Raises if that can't be loaded,
+        so the bridge starts a fresh one with the handoff notes."""
+        try:
+            await self.start(resume)
+        except BaseException:
+            await self.disconnect()
+            raise
+
+    async def start(self, resume: str | None) -> None:
         socket = await self.start_mcp()
         self.proc = await asyncio.create_subprocess_exec(
             *self.command, cwd=str(self.workdir), stdin=asyncio.subprocess.PIPE,
@@ -335,44 +374,49 @@ class AcpSession:
         }
         if self.extra_dirs:
             params["additionalDirectories"] = [str(d) for d in self.extra_dirs]
-        response: dict[str, Any] | None = None
         if resume:
-            try:
-                response = await self.request("session/load", {**params, "sessionId": resume}, timeout=600)
-                self.session_id = resume
-            except AcpError as error:
-                log.warning("loading session %s failed (%s); starting a new one", resume, error)
-        if response is None or self.session_id is None:
-            try:
-                response = await self.request("session/new", params)
-            except AcpError as error:
-                if "auth" not in str(error).lower():
-                    raise
-                # The sign-in (`agy acp --login` as this user) is on disk; ask agy to use it.
-                await self.request("authenticate", {"methodId": AUTH_METHOD})
-                response = await self.request("session/new", params)
+            response = await self.authenticated("session/load", {**params, "sessionId": resume}, timeout=600)
+            self.session_id = resume
+        else:
+            response = await self.authenticated("session/new", params)
             self.session_id = str((response or {})["sessionId"])
+        response = response or {}
         log.info("agy session %s: config %s, models %s", self.session_id,
-                 json.dumps((response or {}).get("configOptions"))[:2000],
-                 json.dumps((response or {}).get("models"))[:2000])
+                 json.dumps(response.get("configOptions"))[:2000], json.dumps(response.get("models"))[:2000])
         if self.model:
-            choice = model_choice(response or {}, self.model)
+            if resume and not response.get("models") and not response.get("configOptions"):
+                choice: tuple[str, dict[str, Any]] | None = ("session/set_model", {"modelId": self.model})
+            else:
+                choice = model_choice(response, self.model)
             if choice is not None:
                 method, args = choice
                 await self.request(method, {"sessionId": self.session_id, **args})
                 log.info("agy session %s: model %s", self.session_id, self.model)
 
+    async def authenticated(self, method: str, params: dict[str, Any], timeout: float = REQUEST_TIMEOUT) -> Any:
+        """The request; if agy wants authentication first, the sign-in on disk (`neon-login`) and again."""
+        try:
+            return await self.request(method, params, timeout)
+        except AcpError as error:
+            if "auth" not in str(error).lower():
+                raise
+        await self.request("authenticate", {"methodId": AUTH_METHOD})
+        return await self.request(method, params, timeout)
+
     async def turn(self, prompt: str) -> TurnResult:
+        """A dead agy raises ConnectionError, so the bridge reconnects."""
         if self.session_id is None:
-            return TurnResult(None, "no session")
+            raise ConnectionError("no session")
         self.tools.clear()
+        self.in_turn = True
         try:
             result = await self.request("session/prompt", {
                 "sessionId": self.session_id, "prompt": [{"type": "text", "text": prompt}]}, timeout=None)
-        except (AcpError, ConnectionError) as failure:
+        except AcpError as failure:
             log.warning("turn failed: %s", failure)
             return TurnResult(self.session_id, " ".join(str(failure).split())[:300], limited=is_quota(failure))
         finally:
+            self.in_turn = False
             for ident in list(self.tools):  # calls agy never closed
                 await self.maybe_finished(ident, "failed")
         result = result or {}
@@ -399,6 +443,14 @@ class AcpSession:
         return None
 
     async def disconnect(self) -> None:
+        # Tool calls and permission waits first: agy may be blocked in one, so it'd never exit.
+        running = [t for t in self.tasks if t is not asyncio.current_task()]
+        for pending in running:
+            pending.cancel()
+        await asyncio.gather(*running, return_exceptions=True)
+        if self.mcp is not None:
+            self.mcp.close()
+            self.mcp = None
         proc, self.proc = self.proc, None
         if proc is not None:
             if proc.stdin is not None:
@@ -408,14 +460,11 @@ class AcpSession:
             except TimeoutError:
                 proc.kill()
                 await proc.wait()
-        for task in (self.reader, self.stderr, *self.mcp_tasks):
+        for task in (self.reader, self.stderr):
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
         self.reader = self.stderr = None
-        if self.mcp is not None:
-            self.mcp.close()
-            self.mcp = None
         (self.state / MCP_SOCKET).unlink(missing_ok=True)
         self.session_id = None

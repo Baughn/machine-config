@@ -33,6 +33,16 @@ AGY_EDITS = (
 )
 
 
+# agy's own tools that would bypass the bridge (Neon's review, msg 1583553089624080407).
+AGY_HARNESS = """## Your harness: agy
+
+You run in Google's Antigravity CLI. Some of its built-in tools would work around the bridge, which
+only sees your turns: don't use agy's own `schedule` (use the bridge's `schedule` tool,
+`mcp_bridge_schedule`), `ask_question` (post a `question` instead), or background or daemon
+commands (they would wake you between turns, where nothing reads your output). Subagents may
+help you read and search, but only you post: tell them not to use the bridge tools."""
+
+
 def backend_base(config: Config) -> str:
     base = base_prompt()
     if config.backend == "agy":
@@ -160,6 +170,8 @@ def system_prompt(config: Config) -> str:
     parts = [base, roster_block(config), working_block(config)]
     if config.board is not None:
         parts.append(BOARD_BLOCK)
+    if config.backend == "agy":
+        parts.append(AGY_HARNESS)
     if config.prompt.strip():
         parts.append(config.prompt.strip())
     return "\n\n".join(parts)

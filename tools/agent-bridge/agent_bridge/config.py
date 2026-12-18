@@ -350,6 +350,9 @@ def validate(config: Config) -> None:
             raise ConfigError("the agy backend needs acp_command and mcp_proxy")
         if config.advisor or config.alt_model or config.max_effort != BASE_EFFORT:
             raise ConfigError("the agy backend has no advisor, model or effort tool")
+        if config.ask or config.deny or config.permission_mode != "default":
+            # agy runs with --dangerously-skip-permissions: rules here would look enforced and aren't.
+            raise ConfigError("the agy backend has no permission rules (ask, deny, permission_mode)")
     workdir = config.workdir.resolve()
     if workdir == Path.home().resolve() or workdir == Path("/"):
         raise ConfigError("the workdir must be a dedicated directory, never $HOME")

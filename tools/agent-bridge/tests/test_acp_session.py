@@ -25,6 +25,12 @@ def test_tool_display_maps_kinds_and_bridge_tools() -> None:
     assert tool_display({"title": "Edit", "kind": "edit", "locations": [{"path": "/a"}]}, BRIDGE) == (
         "Edit", {"file_path": "/a"})
     assert tool_display({"title": "think", "kind": "think"}, BRIDGE) == ("think", {})
+    # As agy 1.5.21 titles them; and plain words in other tools' titles aren't bridge tools.
+    assert tool_display({"title": "Run mcp_bridge_post", "kind": "other"}, BRIDGE)[0] == "mcp__bridge__post"
+    assert tool_display({"title": "Check git history", "kind": "execute",
+                         "rawInput": {"CommandLine": "git log"}}, BRIDGE)[0] == "Bash"
+    assert tool_display({"title": "post.md", "kind": "read", "rawInput": {"Path": "/w/post.md"}}, BRIDGE) == (
+        "Read", {"Path": "/w/post.md", "file_path": "/w/post.md"})
 
 
 def test_model_choice() -> None:
@@ -49,7 +55,9 @@ def test_model_choice() -> None:
 def test_is_quota() -> None:
     assert is_quota(AcpError(-32603, "RESOURCE_EXHAUSTED"))
     assert is_quota(AcpError(429, "slow down"))
+    assert is_quota(AcpError(-32603, "upstream returned HTTP 429"))
     assert not is_quota(AcpError(-32603, "internal"))
+    assert not is_quota(AcpError(-32603, "bad request", {"trace": "c4290a1b-0429"}))
 
 
 class Handlers:
@@ -81,7 +89,7 @@ async def test_a_turn_against_a_fake_agy(tmp_path: Path) -> None:
     session = AcpSession(handlers, command=(sys.executable, str(Path(__file__).parent / "fake_agy.py"), str(seen)),  # type: ignore[arg-type]
                          workdir=tmp_path, state=state, model="gemini-4-neon-high", system_prompt="You are Neon.",
                          mcp_proxy="/bin/socat", board=True)
-    await session.connect("old-session")
+    await session.connect(None)
     try:
         result = await session.turn("hello")
         assert result.session_id == "s1" and result.error is None and not result.interrupted
@@ -94,12 +102,12 @@ async def test_a_turn_against_a_fake_agy(tmp_path: Path) -> None:
         await session.disconnect()
     messages = json.loads(seen.read_text())
     methods = [m.get("method") for m in messages if isinstance(m, dict)]
-    assert methods[:4] == ["initialize", "session/load", "session/new", None]  # None: the MCP look
-    new = messages[2]["params"]
+    assert methods[:3] == ["initialize", "session/new", None]  # None: the MCP look
+    new = messages[1]["params"]
     assert new["_meta"] == {"antigravity": {"systemPrompt": {"append": "You are Neon."}}}
     assert new["mcpServers"][0]["command"] == "/bin/socat"
-    assert "post" in messages[3]["mcp_tools"] and "board_search" in messages[3]["mcp_tools"]
-    assert {"jsonrpc": "2.0", "id": 4, "method": "session/set_config_option",
+    assert "post" in messages[2]["mcp_tools"] and "board_search" in messages[2]["mcp_tools"]
+    assert {"jsonrpc": "2.0", "id": 3, "method": "session/set_config_option",
             "params": {"sessionId": "s1", "configId": "model", "value": "gemini-4-neon-high"}} in messages
     answers = {m["id"]: m for m in messages if m.get("id") in (900, 901) and "method" not in m}
     assert answers[900]["result"] == {"outcome": {"outcome": "selected", "optionId": "no"}}
@@ -107,12 +115,53 @@ async def test_a_turn_against_a_fake_agy(tmp_path: Path) -> None:
     assert not (state / "mcp.sock").exists()
 
 
+def fake_session(tmp_path: Path, handlers: Handlers) -> AcpSession:
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    return AcpSession(handlers, command=(sys.executable, str(Path(__file__).parent / "fake_agy.py"),  # type: ignore[arg-type]
+                                         str(tmp_path / "seen.json")),
+                      workdir=tmp_path, state=state, model="gemini-4-neon-high", system_prompt="p",
+                      mcp_proxy="/bin/socat")
+
+
+async def test_resume_ignores_the_replay_and_sets_the_model(tmp_path: Path) -> None:
+    handlers = Handlers()
+    session = fake_session(tmp_path, handlers)
+    await session.connect("s1")
+    try:
+        assert session.session_id == "s1" and handlers.events == []
+    finally:
+        await session.disconnect()
+    messages = json.loads((tmp_path / "seen.json").read_text())
+    assert [m.get("method") for m in messages] == ["initialize", "session/load", "session/set_model"]
+    assert messages[2]["params"] == {"sessionId": "s1", "modelId": "gemini-4-neon-high"}
+
+
+async def test_a_failed_resume_raises_and_cleans_up(tmp_path: Path) -> None:
+    session = fake_session(tmp_path, Handlers())
+    with pytest.raises(AcpError, match="no such session"):
+        await session.connect("gone")
+    assert session.proc is None and not (tmp_path / "state" / "mcp.sock").exists()
+
+
+async def test_a_dead_agy_raises_so_the_bridge_reconnects(tmp_path: Path) -> None:
+    session = fake_session(tmp_path, Handlers())
+    await session.connect(None)
+    try:
+        with pytest.raises(ConnectionError):
+            await session.turn("die")
+        with pytest.raises(ConnectionError):
+            await session.turn("hello")
+    finally:
+        await session.disconnect()
+
+
 def test_agy_prompt_drops_claude_only_parts(tmp_path: Path) -> None:
     agy = system_prompt(make_config(tmp_path, backend="agy", acp_command=["agy", "acp"], mcp_proxy="socat"))
     claude = system_prompt(make_config(tmp_path))
     assert "AskUserQuestion" in claude and "AskUserQuestion" not in agy
     assert "Claude Code" not in agy and "Agent tool" not in agy
-    assert "mentioning `@baughn`" in agy
+    assert "mentioning `@baughn`" in agy and "mcp_bridge_schedule" in agy
 
 
 def test_agy_config_refuses_claude_only_tools(tmp_path: Path) -> None:
@@ -121,3 +170,5 @@ def test_agy_config_refuses_claude_only_tools(tmp_path: Path) -> None:
         make_config(tmp_path, backend="agy", acp_command=["agy"], mcp_proxy="socat", advisor="x")
     with pytest.raises(ConfigError, match="acp_command"):
         make_config(tmp_path, backend="agy")
+    with pytest.raises(ConfigError, match="permission rules"):
+        make_config(tmp_path, backend="agy", acp_command=["agy"], mcp_proxy="socat", ask=["Bash(rm *)"])

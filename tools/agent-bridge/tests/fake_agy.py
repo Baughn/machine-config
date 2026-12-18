@@ -59,11 +59,22 @@ while True:
             "id": "model", "category": "model", "currentValue": "gemini-4-carbon-medium",
             "options": [{"value": "gemini-4-carbon-medium"}, {"value": "gemini-4-neon-high"}]}]}})
     elif method == "session/load":
-        send({"id": ident, "error": {"code": -32002, "message": "no such session"}})
+        if params["sessionId"] != "s1":
+            send({"id": ident, "error": {"code": -32002, "message": "no such session"}})
+            continue
+        # The history comes back as updates before the answer.
+        send({"method": "session/update", "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "old", "title": "ls", "kind": "execute",
+            "status": "completed", "rawInput": {"command": "ls"}}}})
+        send({"id": ident, "result": {}})
+    elif method == "session/set_model":
+        send({"id": ident, "result": {}})
     elif method == "session/set_config_option":
         send({"id": ident, "result": {}})
     elif method == "session/prompt":
         text = params["prompt"][0]["text"]
+        if text == "die":
+            sys.exit(3)
         if text == "quota":
             send({"id": ident, "error": {"code": -32603, "message": "RESOURCE_EXHAUSTED: quota"}})
             continue

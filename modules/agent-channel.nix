@@ -323,7 +323,7 @@ let
     owner_only = i.ownerOnly;
     permission_mode = i.permissionMode;
     prompt_file = if i.promptFile == null then null else "${i.promptFile}";
-    cli_path = lib.getExe pkgs.claude-code;
+    cli_path = if isAgy i then null else lib.getExe pkgs.claude-code;
     approval_timeout = i.approvalTimeout;
     idle_reset = i.idleReset;
     extra_dirs = [ "/nix/store" ] ++ i.extraDirs;
