@@ -256,7 +256,7 @@ in
       extraDirs = [ "/home/minecraft" ] ++ lib.mapAttrsToList (_: lab: lab.handover) labs;
       rcon.root = "/home/minecraft";
       # NixOS-level changes (units, scripts, its own permissions) go through saya.
-      askAgents = [ "saya" "tsugumi-lab" "tsugumi-lab-assistant" ] ++ client;
+      askAgents = [ "saya" "tsugumi-lab" "tsugumi-lab-assistant" "neon" ] ++ client;
       readChannels = true;  # Baughn, msg 1575836411242745957
       # Long lab/client test loops need many agent round trips (Baughn, msg 1560278875378950235).
       limits.bot_streak = 60;
@@ -326,7 +326,7 @@ in
     instances.tsugumi-lab = lib.recursiveUpdate (labInstance labs.main {
       tokenFile = config.age.secrets.agent-tsugumi-lab-discord.path;
       role = ./agents/tsugumi-lab.md;
-      askAgents = [ "tsugumi-minecraft" "saya" "tsugumi-lab-assistant" ] ++ client;
+      askAgents = [ "tsugumi-minecraft" "saya" "tsugumi-lab-assistant" "neon" ] ++ client;
       extraDirs = [ "/srv/towerview" ];
       allow = [
         "Edit(//srv/towerview/**)"
@@ -351,7 +351,7 @@ in
     instances.tsugumi-lab-assistant = labInstance labs.assistant {
       tokenFile = config.age.secrets.agent-tsugumi-lab-assistant-discord.path;
       role = ./agents/tsugumi-lab-assistant.md;
-      askAgents = [ "tsugumi-minecraft" "saya" "tsugumi-lab" ] ++ client;
+      askAgents = [ "tsugumi-minecraft" "saya" "tsugumi-lab" "neon" ] ++ client;
     };
   };
 }
