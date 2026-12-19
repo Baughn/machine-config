@@ -14,6 +14,7 @@
     ./steam.nix
     ./mcupdater.nix
     ./restic.nix
+    ./zrepl.nix
     ./baloo.nix
     ./agents.nix
     ./agent-client.nix

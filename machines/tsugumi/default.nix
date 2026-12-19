@@ -238,9 +238,31 @@ in
             ];
           };
         }
+        {
+          # saya pulls the worlds from here (machines/saya/zrepl.nix; Baughn, Discord
+          # 1583948482706935981). The rpool job above takes and prunes the snapshots; zrepl's
+          # per-job replication cursors keep the two from tripping over each other.
+          name = "saya";
+          type = "source";
+          serve = {
+            type = "tcp";
+            listen = "10.171.0.1:8894";
+            # zrepl starts before wg0 has its address; one bad listener would stop every job.
+            listen_freebind = true;
+            clients."10.171.0.6" = "saya";
+          };
+          filesystems = {
+            "rpool/minecraft<" = true;
+            "rpool/minecraft/erisia/dynmap" = false;
+            "rpool/minecraft/incognito/dynmap" = false;
+            "rpool/minecraft/testing/dynmap" = false;
+          };
+          snapshotting.type = "manual";
+        }
       ];
     };
   };
+  networking.firewall.interfaces.wg0.allowedTCPPorts = [ 8894 ];
 
   # Environmental
   time.timeZone = "Europe/Dublin";
