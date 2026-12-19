@@ -7,7 +7,6 @@
 let
   sshKeys = import ../../lib/ssh-keys.nix;
   user = "neon";
-  home = "/var/lib/neon";
   work = "/srv/neon-work";
   # A push to the branch a clone has checked out updates its worktree (refused if dirty), so
   # the clones in ${work} keep working as they did when Neon committed there directly.
@@ -20,9 +19,8 @@ in
   users.users.${user} = {
     isSystemUser = true;
     group = user;
-    inherit home;
-    createHome = true;
-    homeMode = "0700";
+    # No home: git-shell needs none (the old one moved to saya with Neon).
+    home = "/var/empty";
     # sshd runs the forced command through the login shell.
     shell = pkgs.bashInteractive;
     openssh.authorizedKeys.keys = map (k: ''restrict,command="${gate}" ${k}'') sshKeys.neon;
