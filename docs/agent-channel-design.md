@@ -1054,6 +1054,13 @@ own quota, mounts `/srv/minecraft-lab-NAME`, slice `mclab-NAME.slice`,
 handover `/srv/lab-handover-NAME`, outbox `/srv/lab-outbox-NAME`. It needs its
 own `loginPort` (and `remoteLogin`/`outbox` ports if it has them).
 
+A lab with `servers = false` has only the user, dataset, mounts and control
+socket: clone, list and destroy. Neon's lab on saya is one (`labs.neon`, user
+`neon` from agent-neon.nix, `createUser = false`; Baughn, 2026-12-19). saya has
+no worlds of its own, so `me.minecraft.labSource` points the helper at the
+zrepl replica of tsugumi's, `rpool/tsugumi/rpool/minecraft`
+(machines/saya/zrepl.nix); requests still name `rpool/minecraft/...`.
+
 - Each lab's user reaches only its own control socket, and the socket acts on
   its own lab only (`--lab` is refused there). The `minecraft-lab` client is
   the same for every lab user: the caller's uid picks the socket.

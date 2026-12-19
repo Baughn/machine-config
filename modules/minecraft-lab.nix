@@ -13,7 +13,26 @@
 # a second lab should be a simple config change.
 let
   labs = config.me.minecraft.labs;
-  storage = config.system.build.minecraft-storage;
+  serverLabs = lib.filterAttrs (_: lab: lab.servers) labs;
+
+  # The root helper: lab clones here; snapshots and rollback too where the machine's
+  # own minecraft-storage.nix allows them (tsugumi). See minecraft-lab/minecraft-storage.md.
+  storage = pkgs.writeScriptBin "minecraft-storage" (
+    "#!${pkgs.python3}/bin/python3 -I\n"
+    + builtins.replaceStrings
+      [ "@zfs@" "@zpool@" "@mount@" "@umount@" "@systemctl@" "@zrepl@" "@filters@" "@path@" "@labs@" "@labSource@" ]
+      [ "${config.boot.zfs.package}/bin/zfs" "${config.boot.zfs.package}/bin/zpool"
+        "${pkgs.util-linux}/bin/mount" "${pkgs.util-linux}/bin/umount"
+        "${pkgs.systemd}/bin/systemctl" "${config.services.zrepl.package}/bin/zrepl"
+        (builtins.toJSON config.me.minecraft.storageFilters)
+        (lib.makeBinPath [ config.boot.zfs.package pkgs.util-linux ])
+        (builtins.toJSON (lib.mapAttrs (_: lab: {
+          inherit (lab) user maxClones lifetime quota scrub mounts gcroots unit servers;
+          root = lab.dataset;
+        }) labs))
+        config.me.minecraft.labSource ]
+      (builtins.readFile ./minecraft-lab/minecraft-storage.py)
+  );
 
   # The same command for every lab's user: the caller's uid picks its lab's socket.
   client = pkgs.writeScriptBin "minecraft-lab" ''
@@ -21,10 +40,13 @@ let
     """minecraft-lab list | clone WORLD|rpool/minecraft/WORLD@SNAPSHOT NAME | destroy NAME"""
     import json, os, pwd, socket, sys
     sockets = json.loads(${builtins.toJSON (builtins.toJSON (lib.mapAttrs' (_: lab: lib.nameValuePair lab.user lab.socket) labs))})
+    fallback = ${builtins.toJSON (builtins.toJSON (labs.main.socket or null))}
     try:
-        path = sockets.get(pwd.getpwuid(os.getuid()).pw_name, ${builtins.toJSON labs.main.socket})
+        path = sockets.get(pwd.getpwuid(os.getuid()).pw_name, json.loads(fallback))
     except KeyError:
-        path = ${builtins.toJSON labs.main.socket}
+        path = json.loads(fallback)
+    if path is None:
+        sys.exit("minecraft-lab: you have no lab here")
     connection = socket.socket(socket.AF_UNIX)
     connection.connect(path)
     connection.sendall(json.dumps(["lab", *sys.argv[1:]]).encode() + b"\n")
@@ -81,8 +103,20 @@ let
         user = lib.mkOption {
           type = lib.types.str;
           default = "mclab${suffix}";
-          readOnly = true;
           description = "The lab's user: its agent runs as it, and owns its clones.";
+        };
+        createUser = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Define the user here; false when it comes from elsewhere (an agent's own module).";
+        };
+        servers = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = ''
+            Run lab servers on the clones: network namespace, fence, minecraft-lab@ units,
+            slice, handover and outbox. Without them the lab only clones, lists and destroys.
+          '';
         };
         agent = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
@@ -189,18 +223,51 @@ let
       };
     };
 
-  # One lab's users, directories, sockets, units and polkit rule.
-  labConfig = name: lab: {
-    users.users.${lab.user} = {
-      isSystemUser = true;
-      group = lab.user;
-      home = "/var/lib/${lab.user}";
-      createHome = true;
-      homeMode = "700";
-      description = "Minecraft lab agent";
+  # What every lab has: its user (unless it comes from elsewhere), mount directory and
+  # control socket, which is all clone/list/destroy need.
+  cloneConfig = name: lab: {
+    users = lib.mkIf lab.createUser {
+      users.${lab.user} = {
+        isSystemUser = true;
+        group = lab.user;
+        home = "/var/lib/${lab.user}";
+        createHome = true;
+        homeMode = "700";
+        description = "Minecraft lab agent";
+      };
+      groups.${lab.user} = { };
     };
-    users.groups.${lab.user} = { };
 
+    systemd.tmpfiles.rules = [ "d ${lab.mounts} 0755 root root -" ];
+
+    systemd.sockets."${lab.unit}-control" = {
+      description = "Minecraft lab helper${lib.optionalString (name != "main") " (lab ${name})"}";
+      wantedBy = [ "sockets.target" ];
+      socketConfig = {
+        ListenStream = lab.socket;
+        SocketUser = "root";
+        SocketGroup = lab.user;
+        SocketMode = "0660";
+        Accept = true;
+        MaxConnections = 4;
+      };
+    };
+
+    systemd.services."${lab.unit}-control@" = {
+      description = "Minecraft lab helper request";
+      after = [ "minecraft-lab-setup.service" ];
+      serviceConfig = {
+        ExecStart = "${storage}/bin/minecraft-storage lab-socket ${name}";
+        StandardInput = "socket";
+        StandardOutput = "socket";
+        StandardError = "journal";
+      };
+    };
+  };
+
+  # The rest, for a lab whose clones run servers: network namespace, fence, units, slice,
+  # handover and outbox directories, and the polkit rule for its server units.
+  labConfig = name: lab: {
     # Handover from the lab to production (mods, configs, instructions): the
     # lab writes, tsugumi-minecraft reads. setgid keeps new entries in the
     # group; files copied with mode 0600 still need chmod g+r.
@@ -209,7 +276,6 @@ let
     users.groups.lab-handover.members = [ lab.user ];
 
     systemd.tmpfiles.rules = [
-      "d ${lab.mounts} 0755 root root -"
       "d ${lab.handover} 2750 ${lab.user} lab-handover -"
     ] ++ lib.optional (lab.outbox.port != null)
       # The lab writes; caddy serves it to the testers, so it is world-readable.
@@ -225,19 +291,6 @@ let
         file_server browse
       }
     '';
-
-    systemd.sockets."${lab.unit}-control" = {
-      description = "Minecraft lab helper${lib.optionalString (name != "main") " (lab ${name})"}";
-      wantedBy = [ "sockets.target" ];
-      socketConfig = {
-        ListenStream = lab.socket;
-        SocketUser = "root";
-        SocketGroup = lab.user;
-        SocketMode = "0660";
-        Accept = true;
-        MaxConnections = 4;
-      };
-    };
 
     # The login port for remote clients: saya's client-tester agent joins lab servers here.
     # A socket unit's IP access list applies to its listening socket (so to who may connect),
@@ -274,17 +327,6 @@ let
           NoNewPrivileges = true;
           RestrictAddressFamilies = [ "AF_INET" "AF_UNIX" ];
           CapabilityBoundingSet = "";
-        };
-      };
-
-      "${lab.unit}-control@" = {
-        description = "Minecraft lab helper request";
-        after = [ "minecraft-lab-setup.service" ];
-        serviceConfig = {
-          ExecStart = "${storage}/bin/minecraft-storage lab-socket ${name}";
-          StandardInput = "socket";
-          StandardOutput = "socket";
-          StandardError = "journal";
         };
       };
 
@@ -475,19 +517,37 @@ let
   };
 in
 {
+  options.me.minecraft.labSource = lib.mkOption {
+    type = lib.types.str;
+    default = "rpool/minecraft";
+    example = "rpool/tsugumi/rpool/minecraft";
+    description = ''
+      The dataset lab clones are cut from: the worlds themselves, or a zrepl replica of
+      rpool/minecraft. Agents still name worlds as rpool/minecraft/WORLD@SNAPSHOT.
+    '';
+  };
+
+  options.me.minecraft.storageFilters = lib.mkOption {
+    type = lib.types.attrsOf lib.types.bool;
+    default = { };
+    internal = true;
+    description = "The zrepl sender's filesystem filter, for minecraft-storage rollback (tsugumi).";
+  };
+
   options.me.minecraft.labs = lib.mkOption {
     type = lib.types.attrsOf (lib.types.submodule labOptions);
     default = { };
     description = ''
       The Minecraft labs, by name. On tsugumi, "main" is tsugumi-lab's; the client
-      falls back to it. Each lab needs at least loginPort (main has a default).
+      falls back to it. A lab with servers needs loginPort (main has a default).
     '';
   };
 
   # Top-level keys stay fixed: a list of per-lab configs at the top would make
   # the labs option depend on itself.
   config = let
-    perLab = lib.mapAttrsToList labConfig labs;
+    perLab = lib.mapAttrsToList cloneConfig labs
+      ++ lib.mapAttrsToList labConfig serverLabs;
     pick = key: lib.mkMerge (map (lab: lab.${key} or { }) perLab);
   in lib.mkMerge [
     { users = pick "users"; systemd = pick "systemd"; services = pick "services";
@@ -497,14 +557,17 @@ in
         assertion = builtins.match "[a-z][a-z0-9]{0,15}" name != null && !(builtins.elem name reserved);
         message = "me.minecraft.labs.${name}: a lab's name is 1-16 of a-z and 0-9, not one of ${toString reserved}.";
       }) labs ++ [{
-        assertion = lib.allUnique (lib.mapAttrsToList (_: lab: lab.loginPort) labs);
-        message = "me.minecraft.labs: every lab needs its own loginPort.";
+        assertion = lib.allUnique (lib.mapAttrsToList (_: lab: lab.loginPort) serverLabs);
+        message = "me.minecraft.labs: every lab with servers needs its own loginPort.";
       }];
 
-      users.groups.lab-handover.members = [ "minecraft" ];
+      users.groups.lab-handover.members = lib.mkIf (serverLabs != { }) [ "minecraft" ];
 
-      environment.systemPackages = [ client ];
+      environment.systemPackages = [ client storage ];
       system.build.minecraft-lab-client = client;
+      system.build.minecraft-storage = storage;
+      # minecraft-storage's lock and state.
+      systemd.tmpfiles.rules = [ "d /var/lib/minecraft-storage 0700 root root -" ];
 
       # Shared by every lab: minecraft-storage lab boot / lab expire cover them all.
       systemd.services = {
@@ -538,7 +601,7 @@ in
         };
       };
 
-      security.polkit.enable = true;
+      security.polkit.enable = lib.mkIf (serverLabs != { }) true;
     })
   ];
 }

@@ -350,6 +350,62 @@ class LabTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "HDD-only"):
                 storage.lab_snapshot(LIVE + "@hdd")
 
+    def test_clones_come_from_the_lab_source(self):
+        replica = "rpool/tsugumi/rpool/minecraft"
+        copy = "rpool/tsugumi/" + LIVE
+        with patch.object(storage, "LAB_SOURCE", replica), \
+                patch.multiple(storage, filesystems=lambda: {copy},
+                               snapshots=lambda dataset: [version(copy + "@old", 1, 10), version(copy + "@new", 2, 20)]):
+            # Requests still name rpool/minecraft; the clone's origin is the replica's snapshot.
+            self.assertEqual(storage.lab_snapshot(LIVE), copy + "@new")
+            self.assertEqual(storage.lab_snapshot(LIVE + "@old"), copy + "@old")
+            with self.assertRaisesRegex(ValueError, "HDD-only"):
+                storage.lab_snapshot(LIVE + "@gone")
+        with patch.object(storage, "LAB_SOURCE", replica), \
+                patch.object(storage, "filesystems", lambda: set()), \
+                self.assertRaisesRegex(ValueError, "No such world"):
+            storage.lab_snapshot("rpool/minecraft/incognito")
+
+    def test_lab_list_names_origins_under_root(self):
+        replica = "rpool/tsugumi/rpool/minecraft"
+        clones = {"a": dict(dataset="rpool/minecraft-lab/a", origin="rpool/tsugumi/" + LIVE + "@s",
+                            expires=200, creation=100, used="1024")}
+        out = io.StringIO()
+        with patch.object(storage, "LAB_SOURCE", replica), \
+                patch.object(storage, "lab_clones", lambda lab: clones), patch("sys.stdout", out):
+            storage.lab_list("main", now=150)
+        self.assertIn(LIVE + "@s\t", out.getvalue())
+        self.assertNotIn("rpool/tsugumi", out.getvalue())
+
+    def test_lab_without_servers_stops_no_unit(self):
+        storage.LABS["bugs"]["servers"] = False
+        clones = {"x": dict(dataset="rpool/minecraft-lab-bugs/x")}
+        calls = []
+        with patch.multiple(storage, lab_clones=lambda lab: clones,
+                            run=lambda *argv, **kw: calls.append(argv),
+                            lab_remove=lambda lab, name, dataset: calls.append(("remove", name))), \
+                patch("sys.stdout", io.StringIO()):
+            storage.lab_destroy("bugs", "x")
+            storage.lab_destroy("main", "x")
+        self.assertEqual(calls, [("remove", "x"),
+                                 ("@systemctl@", "stop", "minecraft-lab@x.service"), ("remove", "x")])
+
+    def test_prepare_clone_without_servers(self):
+        storage.LABS["bugs"]["servers"] = False
+        user = MagicMock(pw_uid=1, pw_gid=1)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "server.properties").write_text("rcon.password=secret\nserver-port=25565\n")
+            (root / "server").symlink_to("/nix/store/missing-server")
+            gcroots = root / "gcroots"
+            storage.LABS["bugs"]["gcroots"] = str(gcroots)
+            with patch("pwd.getpwnam", return_value=user), patch("os.chown"):
+                storage.prepare_clone("bugs", root, "x")
+            text = (root / "server.properties").read_text()
+            self.assertNotIn("secret", text)
+            self.assertNotIn("online-mode", text)
+            self.assertFalse(gcroots.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

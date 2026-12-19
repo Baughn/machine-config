@@ -53,6 +53,17 @@ lib.mkIf enabled {
 
   environment.systemPackages = [ login ];
 
+  # World clones, as the lab agents get them on tsugumi, but cut from saya's zrepl replica
+  # (zrepl.nix) and without lab servers for now (Baughn, msgs 1583949499636908158,
+  # 1583949825056055307). `minecraft-lab clone incognito NAME` mounts a writable copy, credentials
+  # blanked and owned by neon, at /srv/minecraft-lab-neon/NAME.
+  me.minecraft.labSource = "rpool/tsugumi/rpool/minecraft";
+  me.minecraft.labs.neon = {
+    inherit user;
+    createUser = false;
+    servers = false;
+  };
+
   age.secrets = {
     agent-neon-discord.file = discordToken;
     agent-board-neon-token.file = boardToken;
@@ -80,7 +91,7 @@ lib.mkIf enabled {
     approvers = [ "owner" ];
     # Review rounds need many agent round trips (Baughn, msg 1583561179085672654).
     limits.bot_streak = 60;
-    path = with pkgs; [ git jujutsu ripgrep openssh ];
+    path = (with pkgs; [ git jujutsu ripgrep openssh ]) ++ [ config.system.build.minecraft-lab-client ];
     environment = {
       HOME = home;
       # EA's Gradle build and its model previews (VoxelPreviewTest), as in the labs.
@@ -102,7 +113,7 @@ lib.mkIf enabled {
       ProtectSystem = "strict";
       # Hides /home and /run/user (Baughn's session, Wayland, xauth).
       ProtectHome = true;
-      ReadWritePaths = [ home ];
+      ReadWritePaths = [ home config.me.minecraft.labs.neon.mounts ];
       PrivateTmp = true;
       # No PrivateDevices: it needs /dev/dri (the GPU).
       PrivateIPC = true;

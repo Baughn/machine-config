@@ -12,6 +12,10 @@ pkgs.testers.runNixOSTest {
     users.groups.discord-notify = { };
     me.minecraft.labs.main.quota = "64M";
     me.minecraft.labs.bugs = { quota = "64M"; loginPort = 25667; maxClones = 1; };
+    # Clones only (Neon's on saya): no servers, and a user defined elsewhere.
+    me.minecraft.labs.plain = { user = "plain"; createUser = false; servers = false; quota = "64M"; };
+    users.users.plain = { isSystemUser = true; group = "plain"; };
+    users.groups.plain = { };
     systemd.services.minecraft-lab-bugs-pasta.wantedBy = pkgs.lib.mkForce [ ];
     virtualisation.emptyDiskImages = [ 4096 4096 ];
     virtualisation.memorySize = 2048;
@@ -322,6 +326,23 @@ pkgs.testers.runNixOSTest {
         # Root names the lab.
         assert bugs_clone in storage("lab --lab bugs list")
         machine.succeed("zfs list rpool/minecraft-lab/one")
+
+    with subtest("a lab without servers: clones, lists and destroys"):
+        machine.fail("systemctl cat minecraft-lab-plain@x.service")
+        machine.fail("systemctl cat minecraft-lab-plain-pasta.service")
+        out = lab("clone labworld one", user="plain")
+        assert "1 of 3 lab clones" in out, out
+        plain_clone = "/srv/minecraft-lab-plain/one"
+        assert machine.succeed(f"stat -c %U {plain_clone}/data").strip() == "plain"
+        properties = machine.succeed(f"cat {plain_clone}/server.properties")
+        # Credentials go; the server settings stay as they were (no lab port or offline login).
+        assert "rcon.password=production" not in properties, properties
+        assert "online-mode=true" in properties and "server-port=25566" in properties, properties
+        machine.fail("test -e /nix/var/nix/gcroots/minecraft-lab-plain")
+        machine.succeed(f"sudo -u plain touch {plain_clone}/new")
+        lab("destroy one", user="plain")
+        machine.fail("zfs list rpool/minecraft-lab-plain/one")
+        machine.succeed(f"test ! -e {plain_clone}")
 
     with subtest("rollback destroys lab clones pinning removed snapshots"):
         storage("rollback " + live + "@middle")

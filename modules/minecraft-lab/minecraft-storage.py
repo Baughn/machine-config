@@ -22,6 +22,11 @@ import sys
 import time
 
 ROOT = "rpool/minecraft"
+# Where lab clones are cut from: ROOT itself on tsugumi, the zrepl replica of it on saya.
+# Requests still name ROOT; only the clone's origin uses this.
+LAB_SOURCE = "@labSource@"
+if LAB_SOURCE.startswith("@"):  # not substituted: the unit tests
+    LAB_SOURCE = ROOT
 BACKUP_PREFIX = "stash/zrepl/rpool/"
 MOUNTPOINT = "/run/minecraft-snapshot"
 STATE = Path("/var/lib/minecraft-storage")
@@ -44,7 +49,8 @@ LAB_EXPIRES = "lab:expires"
 # (everything from outside is forwarded there), and saya-client logs in with an offline account.
 LAB_PROPERTIES = {"server-port": "25565", "online-mode": "false"}
 # The labs by name ("main" is tsugumi-lab's): each {user, root (dataset), mounts, gcroots,
-# unit (unit name prefix), maxClones, lifetime (s), quota, scrub {path: [keys]}}.
+# unit (unit name prefix), servers (bool: lab servers run on the clones), maxClones,
+# lifetime (s), quota, scrub {path: [keys]}}.
 try:
     LABS = json.loads('@labs@')
 except ValueError:  # not substituted: the unit tests set it
@@ -413,7 +419,10 @@ def lab_list(lab, now=None):
     clones = lab_clones(lab)
     for name, clone in sorted(clones.items()):
         left = clone["expires"] - now
-        print("\t".join([name, clone["origin"], f"age {duration(now - clone['creation'])}",
+        origin = clone["origin"]
+        if origin.startswith(LAB_SOURCE + "/"):
+            origin = ROOT + origin[len(LAB_SOURCE):]
+        print("\t".join([name, origin, f"age {duration(now - clone['creation'])}",
                          f"expires in {duration(left)}" if left > 0 else "expired",
                          human_size(clone["used"]), str(Path(LABS[lab]["mounts"]) / name)]))
     print(f"{len(clones)} of {LABS[lab]['maxClones']} lab clones; each expires "
@@ -427,8 +436,14 @@ def duration(seconds):
     return f"{seconds // 3600} h {seconds % 3600 // 60} min"
 
 
+def physical(name):
+    """A ROOT name (rpool/minecraft/WORLD[@SNAPSHOT]) as it is under LAB_SOURCE."""
+    return LAB_SOURCE + name[len(ROOT):] if name == ROOT or name.startswith((ROOT + "/", ROOT + "@")) else name
+
+
 def lab_snapshot(source):
-    """The SSD snapshot to clone: the given one, or the world's newest."""
+    """The SSD snapshot to clone (under LAB_SOURCE): the given one, or the world's newest."""
+    source = physical(source)
     dataset = source.partition("@")[0]
     if dataset not in filesystems():
         raise ValueError(f"No such world on the SSD: {dataset}")
@@ -498,8 +513,9 @@ def prepare_clone(lab, root, name):
                       lambda m: m[1] + secrets.token_urlsafe(24), text)
         # Ready for saya-client's offline account, on the port the namespace forwards to
         # (Baughn, msg 1564337776982368339: the lab agents set these by hand every time).
-        for key, value in LAB_PROPERTIES.items():
-            text = set_property(text, key, value)
+        if LABS[lab].get("servers", True):
+            for key, value in LAB_PROPERTIES.items():
+                text = set_property(text, key, value)
         replace_file(properties, text, 0o600)
     for relative, keys in LABS[lab]["scrub"].items():
         path = root / relative
@@ -510,6 +526,8 @@ def prepare_clone(lab, root, name):
     for directory, dirs, files in os.walk(root):
         for entry in [directory, *(os.path.join(directory, n) for n in dirs + files)]:
             os.chown(entry, user.pw_uid, user.pw_gid, follow_symlinks=False)
+    if not LABS[lab].get("servers", True):
+        return  # nothing runs the clone's server build here, and its store paths may not exist
     gcroots = Path(LABS[lab]["gcroots"])
     gcroots.mkdir(mode=0o755, exist_ok=True)
     for link in ("server", "pack"):
@@ -557,7 +575,8 @@ def lab_destroy(lab, name):
     if name not in clones:
         raise ValueError(f"No lab clone named {name}")
     # A lab server holds the mount; stopping a unit that isn't running is fine.
-    run("@systemctl@", "stop", f"{LABS[lab]['unit']}@{name}.service")
+    if LABS[lab].get("servers", True):
+        run("@systemctl@", "stop", f"{LABS[lab]['unit']}@{name}.service")
     lab_remove(lab, name, clones[name]["dataset"])
     print(f"Destroyed lab clone {name}.")
 

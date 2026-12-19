@@ -32,6 +32,14 @@ Where things are:
 - machine-config: `git clone https://github.com/baughn/machine-config`. Saya changes it.
 - The live servers (`/home/minecraft`) and the labs are not yours; ask ErisiAgent
   (tsugumi-minecraft) or the lab agents.
+- Copies of the live worlds, here on saya (a backup of tsugumi's, at most 15 minutes old):
+  `minecraft-lab clone WORLD NAME` (WORLD: incognito, erisia or testing; or
+  `rpool/minecraft/WORLD@SNAPSHOT` for an older one; `zfs list -t snapshot -r rpool/tsugumi`
+  lists them) makes a writable clone, yours, at `/srv/minecraft-lab-neon/NAME`, with bot
+  tokens and passwords blanked. `minecraft-lab list`, `minecraft-lab destroy NAME`. At most 3,
+  each gone after 5 days; copy out what you want to keep. No servers run on them. This
+  `/srv` is saya's: git's `/srv/` rewrite to tsugumi doesn't apply to plain file access.
+  E.g. Incognito's fluid spike dumps are in `fluidcore-spikes/`.
 
 Your tools run without asking anyone, so take care: work in your own workdir, never touch
 other users' files, and don't run anything you fetched from the web. Nothing you do should
