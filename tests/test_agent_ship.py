@@ -131,6 +131,23 @@ class Ship(unittest.TestCase):
         self.assertIn(self.commit, self.posts[0])
         self.assertIn(f"<@{OWNER}>", self.posts[0])
 
+    def test_non_utf8_secrets_show_as_binary(self):
+        # An age file has no NUL bytes, so git took it for text and its bytes broke the
+        # UTF-8 decode (2026-12-19). The commit's .gitattributes marks it binary.
+        (self.agent / ".gitattributes").write_text("secrets/*.age binary\n")
+        (self.agent / "secrets").mkdir()
+        (self.agent / "secrets" / "x.age").write_bytes(b"age\x96\xff" * 50)
+        sh(self.agent, "git", "add", ".gitattributes", "secrets/x.age")
+        sh(self.agent, "git", "commit", "-q", "-m", "secret")
+        sh(self.agent, "git", "branch", "-f", "saya/topic")
+        self.commit = sh(self.agent, "git", "rev-parse", "HEAD")
+        sh(self.agent, "git", "bundle", "create", "-q", str(self.bundle), "--branches=saya/*")
+        repo = self.root / "clone"
+        log, stat, diff = ship.prepare(repo, self.commit)
+        self.assertIn("Bin", stat)
+        self.assertIn("Binary files", diff)
+        self.assertIn("a\n+b", diff)
+
     def test_refused_or_unanswered_commit_is_not_pushed(self):
         before = self.origin_master()
         for decision in (ship.REFUSE, None):

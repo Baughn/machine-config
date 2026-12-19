@@ -48,7 +48,9 @@ class Refused(Exception):
 
 
 def git(repo, *args, check=True):
-    result = subprocess.run([GIT, "-C", str(repo), *args], capture_output=True, text=True)
+    # errors="replace": a diff can carry bytes that aren't UTF-8 (age files git took for text).
+    result = subprocess.run([GIT, "-C", str(repo), *args], capture_output=True, text=True,
+                            errors="replace")
     if check and result.returncode != 0:
         raise Refused(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result
@@ -168,8 +170,9 @@ def prepare(repo, commit):
     if git(repo, "merge-base", "--is-ancestor", "origin/master", commit, check=False).returncode != 0:
         raise Refused("the commit is not based on the current master; rebase onto master@origin and ship again")
     log = git(repo, "log", "--format=%h %s", f"origin/master..{commit}").stdout.strip()
-    stat = git(repo, "diff", "--stat", "origin/master", commit).stdout.strip()
-    diff = git(repo, "diff", "origin/master", commit).stdout
+    # The commit's own .gitattributes (secrets/*.age binary): the clone's worktree is stale.
+    stat = git(repo, f"--attr-source={commit}", "diff", "--stat", "origin/master", commit).stdout.strip()
+    diff = git(repo, f"--attr-source={commit}", "diff", "origin/master", commit).stdout
     return log, stat, diff
 
 

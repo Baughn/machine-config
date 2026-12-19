@@ -1,0 +1,2 @@
+# Encrypted secrets: no text diffs (agent-ship choked on one, 2026-12-19).
+secrets/*.age binary
