@@ -5,17 +5,42 @@
 # tsugumi's `rpool` job takes the snapshots (with the save hook) and prunes them there; this job
 # only pulls them and prunes its own copies.
 #
-# Received datasets land under rpool/tsugumi (mountpoint /srv/tsugumi, readonly), e.g.
-# /srv/tsugumi/rpool/minecraft/incognito. The worlds hold live bot tokens and RCON passwords,
-# so /srv/tsugumi is root-only.
+# Received datasets land under rpool/tsugumi (readonly; mountpoint /srv/tsugumi, root-only, as
+# the worlds hold live bot tokens and RCON passwords).
 #
 # After a rollback on tsugumi (minecraft-storage rollback) this copy of that world has snapshots
 # tsugumi no longer has, and its replication fails until they are destroyed here.
 let
   root = "rpool/tsugumi";
+  # tsugumi's source job knows its client only by address (10.171.0.6), which every user on saya
+  # shares, and it serves raw send streams (tokens included) and destroys snapshots on request.
+  # Only root (the zrepl daemon) may connect to it.
+  fence = pkgs.writeText "zrepl-tsugumi-fence.nft" ''
+    table inet zrepl-tsugumi-fence
+    delete table inet zrepl-tsugumi-fence
+    table inet zrepl-tsugumi-fence {
+      chain output {
+        type filter hook output priority filter; policy accept;
+        ip daddr 10.171.0.1 tcp dport 8894 meta skuid != 0 reject
+      }
+    }
+  '';
 in
 {
   systemd.tmpfiles.rules = [ "d /srv/tsugumi 0700 root root -" ];
+
+  systemd.services.zrepl-tsugumi-fence = {
+    description = "Let only root reach tsugumi's zrepl source job";
+    wantedBy = [ "multi-user.target" ];
+    before = [ "zrepl.service" "network-pre.target" ];
+    wants = [ "network-pre.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${pkgs.nftables}/bin/nft -f ${fence}";
+      ExecStop = "${pkgs.nftables}/bin/nft delete table inet zrepl-tsugumi-fence";
+    };
+  };
 
   # The receive root: readonly and inherited by everything received below it. canmount=off keeps
   # the root itself from covering /srv/tsugumi.
@@ -48,8 +73,10 @@ in
         };
         root_fs = root;
         interval = "15m";
+        # No step holds on tsugumi's snapshots: minecraft-storage's rollback refuses to remove
+        # snapshots with holds it doesn't know.
         replication.protection = {
-          initial = "guarantee_resumability";
+          initial = "guarantee_incremental";
           incremental = "guarantee_incremental";
         };
         pruning = {

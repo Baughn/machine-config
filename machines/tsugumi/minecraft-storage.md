@@ -90,6 +90,12 @@ state on that replica is aborted. Explicit metadata repair is confined to those
 two jobs on the affected datasets; native rollback still discards newer
 bookmarks alongside newer snapshots. A previously stopped daemon remains stopped.
 
+saya's replica (the `saya` source job; machines/saya/zrepl.nix) is not
+repaired: after a rollback it still has the discarded snapshots, and its pull
+of that dataset fails until root on saya destroys every snapshot of
+`rpool/tsugumi/<dataset>` newer than the restored one. Its job leaves no holds
+on tsugumi, so it never blocks a rollback.
+
 The helper refuses unrelated holds, blocking clones, conflicting identities,
 missing replicas, an existing replica without a surviving common base, and
 full receives that would remove older SSD-only history. Full receive currently
