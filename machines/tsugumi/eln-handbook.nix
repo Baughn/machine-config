@@ -1,8 +1,8 @@
 { pkgs, ... }:
 
-# eln.brage.info: the EA handbook (GuideME Markdown in Stasis main) as a static site, so
+# eln.brage.info: the EA handbook (GuideME Markdown in Stasis develop) as a static site, so
 # admins can read it without logging in (Baughn, Discord 1574065275282792656; brief and
-# renderer by LabAssistant, 1574067721782431764). A timer re-renders whenever Stasis main
+# renderer by LabAssistant, 1574067721782431764). A timer re-renders whenever Stasis develop
 # in the lab's shared git moves (a merge-queue landing); caddy-static serves the output
 # (static-web.nix), caddy.nix adds TLS and a no-script CSP.
 let
@@ -28,7 +28,7 @@ in
   systemd.tmpfiles.rules = [ "d ${out} 0755 eln-handbook eln-handbook -" ];
 
   systemd.services.eln-handbook = {
-    description = "Render the EA handbook from Stasis main for eln.brage.info";
+    description = "Render the EA handbook from Stasis develop for eln.brage.info";
     path = [ pkgs.git pkgs.gnutar pkgs.coreutils pkgs.rsync ];
     unitConfig.RequiresMountsFor = [ "/srv/lab-git" out ];
     serviceConfig = {
@@ -62,7 +62,7 @@ in
         echo "no ${repo}; nothing to render"
         exit 0
       fi
-      rev=$(git --git-dir=${repo} rev-parse --verify 'main^{commit}')
+      rev=$(git --git-dir=${repo} rev-parse --verify 'develop^{commit}')
       # The stamp includes the renderer, so a renderer change re-renders at once.
       stamp="$rev ${render}"
       if [ -d ${out}/site ] && [ "$(cat ${out}/rev 2>/dev/null || true)" = "$stamp" ]; then
