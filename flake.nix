@@ -222,7 +222,7 @@
             ./machines/saya/prusa.py
             ./machines/tsugumi/agent-board-discord.py
             ./modules/discord-notify.py
-            ./machines/tsugumi/minecraft-storage.py
+            ./modules/minecraft-lab/minecraft-storage.py
             ./machines/tsugumi/minecraft-snapshot.py
             ./machines/tsugumi/minecraft-watch.py
             ./machines/tsugumi/starlink-prefixes.py

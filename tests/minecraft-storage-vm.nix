@@ -5,7 +5,7 @@ in
 pkgs.testers.runNixOSTest {
   name = "minecraft-storage";
   nodes.machine = { lib, pkgs, ... }: {
-    imports = [ ../machines/tsugumi/minecraft-storage.nix ../machines/tsugumi/minecraft-lab.nix
+    imports = [ ../machines/tsugumi/minecraft-storage.nix ../modules/minecraft-lab.nix
                 # Stands in for modules/discord-notify.nix (the labs' netcheck), which needs agenix.
                 { options.me.discordNotify.package = lib.mkOption {
                     default = pkgs.writeShellScriptBin "discord-notify" "cat > /dev/null"; }; } ];

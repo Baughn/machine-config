@@ -17,7 +17,7 @@ let
           inherit (lab) user maxClones lifetime quota scrub mounts gcroots unit;
           root = lab.dataset;
         }) labs)) ]
-      (builtins.readFile ./minecraft-storage.py)
+      (builtins.readFile ../../modules/minecraft-lab/minecraft-storage.py)
   );
 in
 {

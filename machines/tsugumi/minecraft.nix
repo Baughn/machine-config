@@ -2,7 +2,6 @@
 {
   imports = [
     ./minecraft-storage.nix
-    ./minecraft-lab.nix
     ./minecraft-snapshot.nix
     ./minecraft-servers.nix
     ./minecraft-watch.nix
@@ -10,6 +9,9 @@
   ];
 
   me.minecraft.autostart = [ "erisia" "incognito" ];
+
+  # tsugumi-lab's lab (modules/minecraft-lab.nix); labs.assistant is in default.nix.
+  me.minecraft.labs.main = { };
   me.minecraft.watch.webhookFile = config.age.secrets.minecraft-watch-webhook.path;
 
   # WireGuard peers (Baughn's own machines) skip Punch: joining over the router's public

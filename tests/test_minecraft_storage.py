@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-source = Path(__file__).resolve().parents[1] / "machines/tsugumi/minecraft-storage.py"
+source = Path(__file__).resolve().parents[1] / "modules/minecraft-lab/minecraft-storage.py"
 spec = importlib.util.spec_from_file_location("minecraft_storage", source)
 storage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(storage)

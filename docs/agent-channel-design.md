@@ -1038,7 +1038,7 @@ any length:
 
 tsugumi-lab runs as `mclab`, a system user (home `/var/lib/mclab`, no login
 shell, not in `users`), and works on writable ZFS clones of the worlds'
-snapshots. Everything lives in `machines/tsugumi/minecraft-lab.nix`, apart
+snapshots. Everything lives in `modules/minecraft-lab.nix`, apart
 from the clone helper, which is `minecraft-storage lab …`.
 
 ### Several labs
@@ -1514,7 +1514,7 @@ the real model against the lab, and re-run after prompt changes.
 
 New pieces: `tools/agent-bridge/` (Python), `modules/agent-channel.nix`,
 `lib/agent-roster.nix`, `machines/tsugumi/minecraft-watch.{nix,py}`,
-`machines/tsugumi/minecraft-lab.nix` (user, control socket, pasta namespace,
+`modules/minecraft-lab.nix` (user, control socket, pasta namespace,
 nft fence, expiry timer, lab server units), `machines/tsugumi/minecraft-servers.nix`, `lab` subcommands in `minecraft-storage`, agenix secrets per
 identity (Discord token) plus one shared Claude token and the watchdog
 webhook, and the VM test additions. Done so far: the watchdog, roster,

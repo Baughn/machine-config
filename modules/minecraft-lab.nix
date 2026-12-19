@@ -407,7 +407,7 @@ let
         serviceConfig = {
           Type = "oneshot";
           ExecStart = lib.escapeShellArgs ([
-            "${pkgs.python3}/bin/python3" "-I" "${./minecraft-lab-netcheck.py}"
+            "${pkgs.python3}/bin/python3" "-I" "${./minecraft-lab/minecraft-lab-netcheck.py}"
             lab.netns "/var/lib/${lab.unit}-netcheck" "--unit" lab.unit "--fence" lab.fenceTable
           ] ++ lib.optionals (lab.agent != null) [ "--bridge" "agent-bridge-${lab.agent}.service" ]);
           StateDirectory = "${lab.unit}-netcheck";
@@ -427,7 +427,7 @@ let
           User = lab.user;
           Group = lab.user;
           ExecStart = lib.escapeShellArgs [
-            "${pkgs.python3}/bin/python3" "-I" "${./minecraft-lab-status.py}" "/run/agent-board/api.sock"
+            "${pkgs.python3}/bin/python3" "-I" "${./minecraft-lab/minecraft-lab-status.py}" "/run/agent-board/api.sock"
             "--unit" lab.unit "--slice" "${lab.slice}.slice"
           ];
           ProtectSystem = "strict";
@@ -479,8 +479,8 @@ in
     type = lib.types.attrsOf (lib.types.submodule labOptions);
     default = { };
     description = ''
-      The Minecraft labs, by name. "main" is tsugumi-lab's and always exists;
-      another lab needs at least loginPort.
+      The Minecraft labs, by name. On tsugumi, "main" is tsugumi-lab's; the client
+      falls back to it. Each lab needs at least loginPort (main has a default).
     '';
   };
 
@@ -492,9 +492,7 @@ in
   in lib.mkMerge [
     { users = pick "users"; systemd = pick "systemd"; services = pick "services";
       networking = pick "networking"; security = pick "security"; }
-    {
-      me.minecraft.labs.main = { };
-
+    (lib.mkIf (labs != { }) {
       assertions = lib.mapAttrsToList (name: _: {
         assertion = builtins.match "[a-z][a-z0-9]{0,15}" name != null && !(builtins.elem name reserved);
         message = "me.minecraft.labs.${name}: a lab's name is 1-16 of a-z and 0-9, not one of ${toString reserved}.";
@@ -541,6 +539,6 @@ in
       };
 
       security.polkit.enable = true;
-    }
+    })
   ];
 }

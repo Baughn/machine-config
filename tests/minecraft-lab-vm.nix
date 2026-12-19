@@ -1,5 +1,5 @@
 { pkgs }:
-# The labs' network fences and units (machines/tsugumi/minecraft-lab.nix): each
+# The labs' network fences and units (modules/minecraft-lab.nix): each
 # namespace reaches the "internet" node's public address, never the host or a
 # private range; the login port reaches a lab server; polkit and the sandbox
 # hold, and neither lab's user reaches the other lab. The clone helper itself
@@ -22,7 +22,7 @@ pkgs.testers.runNixOSTest {
       };
     };
     machine = { lib, pkgs, ... }: {
-      imports = [ ../machines/tsugumi/minecraft-storage.nix ../machines/tsugumi/minecraft-lab.nix
+      imports = [ ../machines/tsugumi/minecraft-storage.nix ../modules/minecraft-lab.nix
                   ../machines/tsugumi/agent-board.nix
                   # Stands in for modules/discord-notify.nix, which needs agenix.
                   { options.me.discordNotify.package = lib.mkOption {

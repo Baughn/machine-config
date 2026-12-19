@@ -14,6 +14,7 @@
     ./kernel-modules.nix
     ./magic-reboot.nix
     ./mdns.nix
+    ./minecraft-lab.nix
     ./nix.nix
     ./nix-build-balancer.nix
     ./nix-deploy.nix
