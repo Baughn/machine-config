@@ -72,6 +72,8 @@ in
           address = "10.171.0.1:8894";
         };
         root_fs = root;
+        # zrepl creates rpool/tsugumi/rpool as a placeholder and won't guess its encryption.
+        recv.placeholder.encryption = "off";
         interval = "15m";
         # No step holds on tsugumi's snapshots: minecraft-storage's rollback refuses to remove
         # snapshots with holds it doesn't know.
