@@ -17,6 +17,7 @@
     ./baloo.nix
     ./agents.nix
     ./agent-client.nix
+    ./agent-neon.nix
     ./agent-printer.nix
     ./agent-ship.nix
     ./irc-relay.nix

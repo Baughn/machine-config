@@ -11,6 +11,15 @@ rec {
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHIj6Cs5uJ+h6Z+l/pIZGoqLv42kpPbquWEfE/PYB8xT saya-agent@saya"
   ];
 
+  # Neon's git-only login on tsugumi (machines/tsugumi/neon-git.nix), from saya; the private
+  # half is secrets/agent-neon-ssh.age.
+  neon = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID/BLkoCqw9KT8l3uJGQhyMIJPsCj1yM+hoEEEigAlmi neon@saya"
+  ];
+
+  # tsugumi's host key (as in secrets/agenix-rules.nix), for known_hosts.
+  tsugumiHost = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBQ/0hKkb/+12T9ZzQ0lvu13JEL0RZJMxZ27WaQw9+3K";
+
   # RSA keys removed 2026-11-26 (Baughn, Discord 1575621553968910419); sshd refuses RSA now.
   # Their owners need an ed25519 key to log in again: lridge@kirin.local, darqen@MAINCENTER, darqen27@freebsd, buizerd@localhost, prestonfenette@gmail.com, (no comment, mQkBu9zF/W8=), rsa-key-20161217, lucca@kuu, clever@nixos.
   minecraft = [

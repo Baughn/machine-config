@@ -48,12 +48,12 @@
       # It reads hostile text all day: its messages are context for every bridge, never triggers.
       contextOnly = true;
     };
-    # Gemini on Baughn's subscription through agy (machines/tsugumi/agent-neon.nix); application
+    # Gemini on Baughn's subscription through agy (machines/saya/agent-neon.nix); application
     # ID from Baughn, msg 1583546873170497587.
     neon = {
       discordId = "1583546111053009031";
       displayName = "Neon";
-      description = "Gemini (gemini-4-neon-high), runs as `neon` on tsugumi through Google's Antigravity CLI; reviews branches and designs, and writes user-visible text. A second, differently trained view.";
+      description = "Gemini (gemini-4-neon-high), runs as `neon` on saya (Baughn's desktop, with the GPU) through Google's Antigravity CLI; reviews branches and designs, and writes user-visible text. A second, differently trained view.";
     };
     saya-client = {
       discordId = "1555949975672987688";

@@ -57,7 +57,7 @@ in
     ./agent-board-discord.nix
     ./agent-board-saya.nix
     ./agent-sec.nix
-    ./agent-neon.nix
+    ./neon-git.nix
   ];
 
   ## Boot
