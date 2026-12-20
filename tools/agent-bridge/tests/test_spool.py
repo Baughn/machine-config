@@ -215,3 +215,86 @@ def test_trigger_writers_need_a_shared_spool_and_known_sources() -> None:
     config = make_config(trigger_sources=SOURCES, trigger_writers={"crash-analysis": ["mclab"]},
                          shared_spool="/x")
     assert config.trigger_writers == {"crash-analysis": ("mclab",)}
+
+
+ASKS_SOURCES = {"board-asks": "Answer the board questions in the note."}
+
+
+class FakeAskBoard:
+    """Just enough of BoardTools for screen_board_asks."""
+
+    def __init__(self, asks: list[dict[str, object]] | Exception) -> None:
+        self.result = asks
+        self.calls = 0
+
+    async def asks(self, timeout: float) -> list[dict[str, object]]:
+        self.calls += 1
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+    async def briefing(self) -> str:
+        return ""
+
+    async def open_todos(self, timeout: float) -> list[dict[str, object]]:
+        return []
+
+
+def ask(post: int, created: float) -> dict[str, object]:
+    return {"post": post, "thread": 48, "thread_title": "Wiki lint", "author": "saya",
+            "asked": "saya", "created": created, "first_line": f"question {post}"}
+
+
+def asks_harness(tmp_path: Path, board: FakeAskBoard) -> Harness:
+    h = Harness(tmp_path, trigger_sources=ASKS_SOURCES)
+    h.bridge.board = board  # type: ignore[assignment]
+    drop(h.config.state / "triggers", "board-asks.json", {"source": "board-asks", "note": "2026-12-21"})
+    return h
+
+
+async def test_board_asks_without_old_questions_start_no_turn(tmp_path: Path) -> None:
+    board = FakeAskBoard([ask(1, 1_000_000.0 - 3600)])  # an hour old: not yet
+    h = asks_harness(tmp_path, board)
+    h.bridge.poll_spool()  # the raw file waits for the screen
+    assert not h.bridge.buffer
+    await h.bridge.screen_board_asks()
+    h.bridge.poll_spool()
+    assert board.calls == 1 and not h.bridge.buffer
+    assert not list((h.config.state / "triggers").glob("*.json"))
+
+
+async def test_board_asks_list_old_questions_in_one_turn(tmp_path: Path) -> None:
+    board = FakeAskBoard([ask(1110, 1_000_000.0 - 13 * 3600), ask(1111, 1_000_000.0 - 3600)])
+    h = asks_harness(tmp_path, board)
+    await h.bridge.screen_board_asks()
+    h.bridge.poll_spool()
+    assert len(h.bridge.buffer) == 1
+    await h.bridge.screen_board_asks()  # nothing left to screen
+    assert board.calls == 1
+    await h.bridge.one_turn()
+    prompt = h.session.prompts[0]
+    assert "[local trigger board-asks]" in prompt
+    assert "post #1110 in #48 'Wiki lint', from saya" in prompt and "question 1110" in prompt
+    assert "#1111" not in prompt
+    assert not list((h.config.state / "triggers").glob("*.json"))
+
+
+async def test_board_asks_wait_while_the_board_is_down(tmp_path: Path) -> None:
+    board = FakeAskBoard(OSError("connection refused"))
+    h = asks_harness(tmp_path, board)
+    await h.bridge.screen_board_asks()
+    await h.bridge.screen_board_asks()  # within ASK_RETRY: not asked again
+    assert board.calls == 1 and (h.config.state / "triggers" / "board-asks.json").exists()
+    board.result = [ask(5, 1_000_000.0 - 13 * 3600)]
+    h.clock.now += 601
+    await h.bridge.screen_board_asks()
+    h.bridge.poll_spool()
+    assert board.calls == 2 and len(h.bridge.buffer) == 1
+
+
+async def test_many_old_questions_are_cut_to_fit_the_note(tmp_path: Path) -> None:
+    board = FakeAskBoard([ask(n, 1_000_000.0 - 13 * 3600) for n in range(100)])
+    h = asks_harness(tmp_path, board)
+    await h.bridge.screen_board_asks()
+    data = json.loads((h.config.state / "triggers" / "board-asks-screened.json").read_text())
+    assert len(data["note"]) < 2000 and "more (board_search" in data["note"]

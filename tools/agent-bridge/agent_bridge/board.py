@@ -237,13 +237,18 @@ def discord_text(context: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def ask_line(ask: dict[str, Any]) -> str:
+    """One unanswered board question, as the briefing and the board-asks trigger list it."""
+    return (f"- post #{ask['post']} in #{ask['thread']} {ask['thread_title']!r}, from {ask['author']}, "
+            f"{when(ask['created'])}: {ask['first_line']}")
+
+
 def briefing_text(briefing: dict[str, Any]) -> str:
     """The session-start summary; empty sections are left out."""
     sections = []
     if briefing["asks"]:
         sections.append("Questions addressed to you, unanswered (reply with board_post reply_to):\n" + "\n".join(
-            f"- post #{a['post']} in #{a['thread']} {a['thread_title']!r}, from {a['author']}, "
-            f"{when(a['created'])}: {a['first_line']}" for a in briefing["asks"]))
+            ask_line(a) for a in briefing["asks"]))
     if briefing.get("todos"):
         sections.append("Your open todos (close them with todo_update when done):\n" + "\n".join(
             "- " + todo_line(t) for t in briefing["todos"]))
@@ -453,6 +458,12 @@ class BoardTools:
 
     async def briefing(self) -> str:
         return briefing_text(await self.client.request("GET", "/briefing"))
+
+    async def asks(self, timeout: float) -> list[dict[str, Any]]:
+        """Board questions addressed to this agent and not yet answered, for the board-asks trigger."""
+        data = await self.client.request("GET", "/briefing", timeout=aiohttp.ClientTimeout(total=timeout))
+        asks: list[dict[str, Any]] = data["asks"]
+        return asks
 
     async def open_todos(self, timeout: float) -> list[dict[str, Any]]:
         """This agent's open todos, for the bridge's reminders."""

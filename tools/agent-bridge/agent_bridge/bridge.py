@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from . import approval, channels, rcon, spool
 from .approval import Cancelled, Pending, Verdict
-from .board import BoardError, BoardTools
+from .board import BoardError, BoardTools, ask_line
 from .gitdiff import GitDiffs
 from .config import BASE_EFFORT, DEFAULT_MODEL, IRC_TURN_RESERVE, Config
 from .irc import IrcClient, IrcError
@@ -93,6 +93,12 @@ SHIP_POLL = 10.0
 # Each turn's prompt lists the agent's open todos, and a report's tool result nudges about
 # them; a slow or absent board leaves both out rather than holding up the turn.
 TODO_TIMEOUT = 3.0
+# The board-asks trigger (a daily timer, agent-channel.nix boardAskWake) starts a turn only
+# for board questions to this agent that have gone unanswered this long.
+BOARD_ASKS = "board-asks"
+ASK_AGE = 12 * 3600.0
+ASK_RETRY = 600.0  # while the board doesn't answer, the trigger file waits this long between tries
+ASK_NOTE_LIMIT = 1800  # spool notes are cut at schedule.NOTE_LIMIT; leave room for the tail line
 # IRC (irc.py): the most lines a wake or an irc_read shows, and the longest irc_read wait.
 IRC_SHOW = 200
 IRC_WAIT_MAX = 300.0
@@ -264,6 +270,7 @@ class Bridge:
         self.unit_version = self.read_unit()
         self.restart_requested = False
         self.todos_failing = False  # the last open-todos fetch failed: logged once per streak
+        self.asks_retry_at = 0.0  # the board-asks screen waits until then after a board failure
 
     # --- lifecycle ---------------------------------------------------------
 
@@ -395,6 +402,7 @@ class Bridge:
                 await asyncio.wait_for(self.wake.wait(), self.sleep_time())
             self.wake.clear()
             self.fire_schedules()
+            await self.screen_board_asks()
             self.poll_spool()
             self.poll_irc()
             try:
@@ -464,6 +472,45 @@ class Bridge:
                 f"may ask you to act: {schedule.note}")
         return Entry(message, True, line, scheduled=True)
 
+    async def screen_board_asks(self) -> None:
+        """Screen the board-asks trigger file before the spool sees it: with no board
+        question to this agent unanswered for ASK_AGE, delete it (no turn); otherwise
+        replace it by a screened file whose note lists those questions. While the board
+        doesn't answer, the file waits and is tried again after ASK_RETRY."""
+        if BOARD_ASKS not in self.config.trigger_sources or self.paused or self.breaker.tripped:
+            return
+        path = self.spool_dir / f"{BOARD_ASKS}.json"
+        now = self.clock()
+        screened = self.spool_dir / f"{BOARD_ASKS}-screened.json"
+        if now < self.asks_retry_at or screened in self.spool_queued or not path.exists():
+            return  # a queued screened file is still awaiting its turn: screen after it
+        if self.board is None:
+            path.unlink(missing_ok=True)
+            return
+        try:
+            asks = await self.board.asks(TODO_TIMEOUT)
+        except Exception as error:
+            log.warning("board-asks: the board didn't answer: %s: %s", type(error).__name__, error)
+            self.asks_retry_at = now + ASK_RETRY
+            return
+        old = [a for a in asks if now - float(a.get("created") or now) >= ASK_AGE]
+        if not old:
+            log.info("board-asks: no question unanswered for %g h; no turn", ASK_AGE / 3600)
+            path.unlink(missing_ok=True)
+            return
+        lines: list[str] = []
+        for ask in old:
+            line = ask_line(ask)
+            if sum(len(x) + 1 for x in lines) + len(line) > ASK_NOTE_LIMIT:
+                lines.append(f"- … and {len(old) - len(lines)} more (board_search by post id or thread)")
+                break
+            lines.append(line)
+        temporary = self.spool_dir / f"{BOARD_ASKS}-screened.json.tmp"
+        temporary.write_text(json.dumps({"source": BOARD_ASKS, "note": "\n".join(lines)}))
+        temporary.replace(screened)
+        path.unlink(missing_ok=True)
+        log.info("board-asks: %d question(s) unanswered for %g h or more", len(old), ASK_AGE / 3600)
+
     def poll_spool(self) -> None:
         """Queue pending local trigger files as one trigger per source, at most
         spool.PER_HOUR batches an hour. Paused or over the limit, the files wait."""
@@ -475,7 +522,8 @@ class Bridge:
             self.spool_turns.popleft()
         if len(self.spool_turns) >= spool.PER_HOUR:
             return
-        found = spool.scan(self.spool_dir, sources, self.spool_queued)
+        # The raw board-asks file waits for screen_board_asks, which replaces it by a screened one.
+        found = spool.scan(self.spool_dir, sources, self.spool_queued | {self.spool_dir / f"{BOARD_ASKS}.json"})
         if self.config.shared_spool is not None:
             writers = self.config.trigger_writers
             found = sorted(found + spool.scan(self.config.shared_spool, {s: sources[s] for s in writers},
