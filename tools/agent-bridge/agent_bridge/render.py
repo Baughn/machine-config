@@ -118,6 +118,9 @@ def parse_thread(value: Any) -> tuple[str | None, str | None]:
 # A bare @Name in a post, not inside code: `@` after a space, bracket or line start.
 AT_NAME = re.compile(r"(?<![\w@<`/])@([A-Za-z][\w-]*)")
 CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
+# A code span holding nothing but `@Name`: Neon writes mentions that way, and they reached
+# nobody (Baughn, msg 1584631817003335855).
+CODE_NAME = re.compile(r"`@([A-Za-z][\w-]*)`")
 
 
 def link_mentions(text: str, agents: dict[str, str]) -> tuple[str, tuple[str, ...]]:
@@ -125,8 +128,8 @@ def link_mentions(text: str, agents: dict[str, str]) -> tuple[str, tuple[str, ..
 
     Agents kept writing "@AdventurAgent, retry now" in posts, which reached nobody (Baughn,
     msg 1563905193526038559). `agents` maps lowercased names to Discord ids: only the agents
-    this one may ask. Code spans and unknown names are left alone. Returns the text and the
-    ids it mentions."""
+    this one may ask. Code spans and unknown names are left alone, except a span that is just
+    `@Name` of a known agent, which is a mention too. Returns the text and the ids it mentions."""
     found: list[str] = []
 
     def replace(match: re.Match[str]) -> str:
@@ -140,7 +143,8 @@ def link_mentions(text: str, agents: dict[str, str]) -> tuple[str, tuple[str, ..
     parts, last = [], 0
     for code in CODE.finditer(text):
         parts.append(AT_NAME.sub(replace, text[last:code.start()]))
-        parts.append(code[0])
+        only_name = CODE_NAME.fullmatch(code[0])
+        parts.append(replace(only_name) if only_name else code[0])
         last = code.end()
     parts.append(AT_NAME.sub(replace, text[last:]))
     return "".join(parts), tuple(found)
