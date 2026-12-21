@@ -111,12 +111,17 @@
     ];
 
     # The agent bridges' CLI: new models need a newer Claude Code than the
-    # weekly cooldown gives (Opus 5.5 needs >= 2.1.280).
+    # weekly cooldown gives (Opus 5.5 needs >= 2.1.280). Opus/Sonnet 5.6 need
+    # 2.1.354, newer than nixpkgs master had (2.1.353), so its release manifest
+    # is pinned in lib/claude-code/. Drop the override once nixpkgs-fast has
+    # >= 2.1.354 (Baughn, msg 1584656355791208468).
     claudeCodeOverlay = final: prev: {
       claude-code = (import nixpkgs-fast {
         inherit (prev.stdenv.hostPlatform) system;
         inherit (prev) config;
-      }).claude-code;
+      }).claude-code.override {
+        manifest = prev.lib.importJSON ./lib/claude-code/manifest.zst.json;
+      };
     };
 
     machineConfigs = {

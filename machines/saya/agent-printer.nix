@@ -56,7 +56,7 @@ lib.mkIf ready {
     # NixOS-level needs (a package, a permission) go through saya.
     askAgents = [ "saya" ];
     permissionMode = "auto";
-    model = "claude-opus-5-5";
+    model = "claude-opus-5-6";
     path = [ prusa pkgs.ffmpeg-headless pkgs.prusa-slicer pkgs.curl pkgs.python3 pkgs.imagemagick ];
     environment = {
       PRUSA_ENV_FILE = config.age.secrets.prusa-printer-env.path;

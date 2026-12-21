@@ -147,7 +147,7 @@ lib.mkIf ready {
       wakesPerHour = 4;
     };
     permissionMode = "dontAsk";
-    model = "claude-opus-5-5";
+    model = "claude-opus-5-6";
     allow = [
       "Read(/${workdir}/**)"
       "Read(/${inventory}/**)"

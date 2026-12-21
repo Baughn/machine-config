@@ -120,7 +120,7 @@ let
     # Whichever lab runs the queue tells the submitter.
     triggerWriters.merge-result = [ labs.main.user labs.assistant.user ];
     permissionMode = "auto";
-    model = "claude-opus-5-5";
+    model = "claude-opus-5-6";
     allow = [
       "Read"
       "Grep"
@@ -268,7 +268,7 @@ in
       permissionMode = "auto";
       # Pinned rather than the "opus" alias, so a model change is a deliberate
       # edit. Needs Claude Code >= 2.1.280, from nixpkgs-fast (see flake.nix).
-      model = "claude-opus-5-5";
+      model = "claude-opus-5-6";
       allow = [
         "Read"
         "Grep"

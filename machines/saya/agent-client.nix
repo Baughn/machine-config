@@ -73,7 +73,7 @@ lib.mkIf ready {
     triggerThreads.free-research = freeResearch.thread;
     unattendedTriggers = [ "free-research" ];
     permissionMode = "auto";
-    model = "claude-opus-5-5";
+    model = "claude-opus-5-6";
     path = with pkgs; [
       # Cleanroom 0.6.12 needs Java 25 (class file 69), found by AdventurAgent.
       jdk25 git curl unzip zip python3

@@ -32,7 +32,7 @@ your reply who asked for what and why.
 
 1. Describe each commit clearly (the repo's style: `area: What changed`),
    ending with a blank line and
-   `Co-Authored-By: saya agent (Claude Opus 5.5) <noreply@anthropic.com>`.
+   `Co-Authored-By: saya agent (Claude Opus 5.6) <noreply@anthropic.com>`.
    Base it on the current `master@origin` (fetch and rebase first): shipping
    only fast-forwards master.
 2. Put a bookmark named `saya/<topic>` on the last commit

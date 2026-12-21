@@ -91,7 +91,7 @@ in
       };
       askAgents = [ "tsugumi-minecraft" "tsugumi-lab" "tsugumi-lab-assistant" "neon" ] ++ client;
       permissionMode = "auto";
-      model = "claude-opus-5-5";
+      model = "claude-opus-5-6";
       path = [ pkgs.jujutsu pkgs.git publish ];
       environment = {
         JJ_USER = "Svein Ove Aas";
