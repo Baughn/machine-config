@@ -84,7 +84,7 @@ let
 
   # A lab agent's instance (minecraft-lab.nix): its lab's user, sandbox, directories
   # and units. tsugumi-lab works in labs.main, tsugumi-lab-assistant in labs.assistant.
-  labInstance = lab: { tokenFile, role, askAgents, memoryMax, extraDirs ? [ ], allow ? [ ] }: {
+  labInstance = lab: { tokenFile, role, askAgents, memoryMax, extraDirs ? [ ] }: {
     inherit tokenFile askAgents;
     # Bug reports turn up in the server's other channels (Baughn, msg 1575836411242745957).
     readChannels = true;
@@ -126,49 +126,10 @@ let
     triggerSources.merge-result = mergeResultTrigger;
     # Whichever lab runs the queue tells the submitter.
     triggerWriters.merge-result = [ labs.main.user labs.assistant.user ];
-    permissionMode = "auto";
+    # No approvals or classifier: what matters is outside this user's sandbox, and the
+    # requests only caused approval fatigue (Baughn, msg 1584945413721690123).
+    autoApprove = true;
     model = "claude-opus-5-6";
-    allow = [
-      "Read"
-      "Grep"
-      "Glob"
-      "WebSearch"
-      "Edit(//var/lib/${lab.user}/agent/**)"
-      "Write(//var/lib/${lab.user}/agent/**)"
-      "Edit(/${lab.mounts}/**)"
-      "Write(/${lab.mounts}/**)"
-      "Edit(/${lab.handover}/**)"
-      "Write(/${lab.handover}/**)"
-      "Edit(/${lab.outboxDir}/**)"
-      "Write(/${lab.outboxDir}/**)"
-      "Bash(minecraft-lab list)"
-      "Bash(systemctl status *)"
-      "Bash(systemctl show *)"
-      "Bash(journalctl *)"
-      "Bash(ls *)"
-      "Bash(cat *)"
-      "Bash(head *)"
-      "Bash(tail *)"
-      "Bash(grep *)"
-      "Bash(rg *)"
-      "Bash(df *)"
-      "Bash(free *)"
-      "Bash(ps *)"
-      # Clones are disposable and the lab's slice caps every lab server together,
-      # so the lab runs its own servers (Baughn, 2026-10-02). Polkit only lets the
-      # lab user manage its own lab's @ units anyway.
-      "Bash(systemctl start ${lab.unit}@*)"
-      "Bash(systemctl stop ${lab.unit}@*)"
-      "Bash(systemctl restart ${lab.unit}@*)"
-      "Bash(minecraft-lab destroy *)"
-      "Bash(systemctl start lab-merge@${lab.user})"
-      "Bash(systemctl stop lab-merge@${lab.user})"
-      "mcp__bridge__rcon"
-    ] ++ allow;
-    ask = [
-      "Bash(rm -r *)"
-      "Bash(rm -rf *)"
-    ];
     deny = [ "Bash(sudo *)" ];
     # Files they hand over must be readable by tsugumi-minecraft, caddy and the other
     # lab; the bridge's default 0077 kept tripping that (Baughn, msg 1571310395787059402).
@@ -340,13 +301,6 @@ in
       memoryMax = "24G"; # its unit peaked at 12.7G in a day (2026-12-22)
       askAgents = [ "tsugumi-minecraft" "saya" "tsugumi-lab-assistant" "neon" ] ++ client;
       extraDirs = [ "/srv/towerview" ];
-      allow = [
-        "Edit(//srv/towerview/**)"
-        "Write(//srv/towerview/**)"
-        # The classifier refuses its GitHub pushes (EA develop) even after Baughn's OK in chat;
-        # Baughn: "Add it to the whitelist" (msg 1570794768324370573).
-        "Bash(git push origin *)"
-      ];
     }) {
       triggerSources.free-research = freeResearch.instruction;
       triggerTimers.free-research = freeResearch.calendar.tsugumi-lab;

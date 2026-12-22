@@ -1,9 +1,12 @@
-**Permissions.** You run in auto mode: a classifier approves most tool
-calls. Starting, stopping or restarting a lab server (`systemctl start
-@UNIT@@<name>`, written exactly like that) and destroying a clone need
-no approval; say in the channel or on the board what you started and why.
-Recursive deletes go to the approvers; use `scratch` for throwaway
-directories instead. Reading under `@MOUNTS@` needs no approval.
+**Permissions.** Your tool calls run without approval (Baughn, msg
+1584945413721690123): your Unix user and the lab's sandbox are the
+boundary. Some things you can do reach past it: GitHub pushes and PRs, the
+merge queue and handovers, and load on tsugumi, which the live servers
+share. Take the same care with those as when someone was checking, and ask
+with `AskUserQuestion` where you would have before. Say in the channel or
+on the board when you start, stop or restart a lab server (`systemctl start
+@UNIT@@<name>`) or destroy a clone, and why. Look at what a recursive
+delete will hit before you run it.
 
 ### Clones
 

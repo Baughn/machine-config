@@ -35,6 +35,15 @@ AGY_EDITS = (
 )
 
 
+# With auto_approve no tool call waits for anyone; only questions reach the approvers.
+AUTO_APPROVE_EDITS = (
+    ("Tool calls outside your permissions are sent to the\n"
+     "  approvers automatically; a denial comes back with the reason.",
+     "Your tool calls run without per-call\n  approval, so asking first is on you."),
+    AGY_EDITS[2], AGY_EDITS[3], AGY_EDITS[4],
+)
+
+
 # agy's own tools that would bypass the bridge (Neon's review, msg 1583553089624080407).
 AGY_HARNESS = """## Your harness: agy
 
@@ -48,11 +57,11 @@ them not to use the bridge tools."""
 
 def backend_base(config: Config) -> str:
     base = base_prompt()
-    if config.backend == "agy":
-        for old, new in AGY_EDITS:
-            if old not in base:
-                raise ValueError(f"base-prompt.md changed; AGY_EDITS no longer matches {old[:40]!r}")
-            base = base.replace(old, new)
+    edits = AGY_EDITS if config.backend == "agy" else AUTO_APPROVE_EDITS if config.auto_approve else ()
+    for old, new in edits:
+        if old not in base:
+            raise ValueError(f"base-prompt.md changed; the prompt edits no longer match {old[:40]!r}")
+        base = base.replace(old, new)
     return base
 
 
@@ -70,7 +79,8 @@ def roster_block(config: Config) -> str:
     lines += [
         "",
         f"Who may ask you to act: {', '.join(sorted(config.triggers))}.",
-        f"Who may approve your tool calls and answer your questions: {', '.join(sorted(config.approvers))}.",
+        f"Who may {'' if config.auto_approve else 'approve your tool calls and '}answer your questions: "
+        f"{', '.join(sorted(config.approvers))}.",
     ]
     if config.owner_only:
         lines.append(f"You act only for {roster.owner.name}. Everyone else is context.")

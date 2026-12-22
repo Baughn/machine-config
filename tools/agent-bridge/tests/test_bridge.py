@@ -368,6 +368,20 @@ async def test_dont_ask_never_reaches_an_approver(tmp_path: Path) -> None:
     assert h.chat.approvals == [] and h.chat.sent == {}
 
 
+async def test_auto_approve_asks_nobody_but_keeps_questions(tmp_path: Path) -> None:
+    h = Harness(tmp_path, permission_mode="default", ask=[], auto_approve=True)
+    for h.bridge.unattended, h.bridge.handoff in ((False, False), (True, False), (False, True)):
+        assert (await h.bridge.permission("Bash", {"command": "rm -rf x"}, None)).allow
+        if h.bridge.unattended or h.bridge.handoff:
+            assert not (await h.bridge.permission("AskUserQuestion", {"questions": QUESTIONS}, None)).allow
+    assert h.chat.approvals == [] and h.chat.sent == {}
+    h.bridge.handoff = False
+    call = asyncio.create_task(h.bridge.permission("AskUserQuestion", {"questions": QUESTIONS}, None))
+    await settle()
+    assert len(h.bridge.pending) == 1 and not call.done()
+    call.cancel()
+
+
 # --- stop, commands, limits ---------------------------------------------------
 
 

@@ -74,6 +74,16 @@ let
         description = "Only the owner may trigger, approve or answer. Requires triggers = approvers = [ \"owner\" ].";
       };
       permissionMode = lib.mkOption { type = lib.types.enum [ "default" "auto" "acceptEdits" "plan" "dontAsk" ]; default = "default"; };
+      autoApprove = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Run every tool call that deny doesn't refuse, without an approver or the auto-mode
+          classifier, in unattended turns too. AskUserQuestion still reaches the approvers.
+          The OS user and serviceConfig are then the only boundary. Needs permissionMode
+          "default" and no ask rules.
+        '';
+      };
       allow = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
       ask = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
       deny = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
@@ -352,6 +362,7 @@ let
     channel_id = roster.channels.${i.channel};
     owner_only = i.ownerOnly;
     permission_mode = i.permissionMode;
+    auto_approve = i.autoApprove;
     prompt_file = if i.promptFile == null then null else "${i.promptFile}";
     cli_path = if isAgy i then null else lib.getExe pkgs.claude-code;
     approval_timeout = i.approvalTimeout;
@@ -449,6 +460,11 @@ in
       {
         assertion = !(lib.elem "agent" i.approvers);
         message = "agent-channel: agents can never approve (${name})";
+      }
+      {
+        assertion = !i.autoApprove || (!isAgy i && i.permissionMode == "default" && i.ask == [ ]
+          && (i.rcon.root == null || i.rcon.ask == [ ]));
+        message = "agent-channel: ${name}'s autoApprove needs the claude backend, permissionMode default and no ask or rcon.ask rules";
       }
       {
         assertion = lib.all (a: a != name && roster.agents ? ${a}) i.askAgents;

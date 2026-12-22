@@ -613,7 +613,7 @@ Basic tool use, exploration in particular, must be possible without pinging
 admins. Claude Code's own permission engine does the matching; the bridge
 supplies the rules and answers the questions.
 
-**tsugumi-minecraft and tsugumi-lab: auto mode (a deny list, not an allow
+**tsugumi-minecraft: auto mode (a deny list, not an allow
 list).** With `permission_mode="auto"`:
 
 1. `deny` rules are refused outright.
@@ -627,6 +627,13 @@ Auto mode drops broad allow rules such as `Bash(*)`, so these identities have
 `ask` and `deny` lists and (almost) no `allow` list. The classifier is
 conservative around credentials. An ops agent that reads `server.properties`
 all day will occasionally be blocked; watch for this in the observer phase.
+
+**The lab agents: `autoApprove`.** Since 2026-12-22 (Baughn, msg
+1584945413721690123) `can_use_tool` answers yes to everything except
+`AskUserQuestion`, which still reaches the approvers. `deny` rules hold; there
+is no classifier, and unattended turns run commands too. This is not
+`bypassPermissions`, which would skip `can_use_tool` and with it the questions.
+The lab user and its sandbox are the boundary.
 
 **saya: an allow list.** With `permission_mode="default"`, the instance's
 `allow` list (plus `mcp__bridge__*`) runs without asking. Everything else

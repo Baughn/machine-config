@@ -106,6 +106,9 @@ class Config:
     approvers: frozenset[str]
     owner_only: bool = False
     permission_mode: str = "default"
+    # Approve every tool call that isn't denied; questions still go to the approvers. Only for
+    # agents whose OS user and sandbox are the boundary (Baughn, msg 1584945413721690123).
+    auto_approve: bool = False
     allow: tuple[str, ...] = ()
     ask: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
@@ -271,6 +274,7 @@ def parse(data: dict[str, Any], state: Path) -> Config:
         approvers=frozenset(_strings(data, "approvers")),
         owner_only=bool(data.get("owner_only", False)),
         permission_mode=data.get("permission_mode", "default"),
+        auto_approve=bool(data.get("auto_approve", False)),
         allow=_strings(data, "allow"),
         ask=_strings(data, "ask"),
         deny=_strings(data, "deny"),
@@ -320,6 +324,10 @@ def validate(config: Config) -> None:
     if config.permission_mode not in MODES:
         # bypassPermissions approves before can_use_tool is consulted.
         raise ConfigError(f"permission mode {config.permission_mode!r} is not allowed")
+    if config.auto_approve and (config.ask or (config.rcon_root is not None and config.rcon_ask)
+                                or config.permission_mode != "default" or config.backend != "claude"):
+        # Ask rules would look enforced and aren't; auto mode's classifier would still refuse calls.
+        raise ConfigError("auto_approve needs the claude backend, permission_mode default and no ask or rcon_ask rules")
     for name in config.ask_agents:
         if name == config.id or not any(a.name == name for a in config.roster.agents):
             raise ConfigError(f"ask_agents: {name} is not another agent in the roster")

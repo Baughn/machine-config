@@ -54,10 +54,19 @@ description = "ops"
     {"id": "nobody"},
     {"workdir": str(Path.home())},
     {"owner_only": True},
+    {"auto_approve": True, "permission_mode": "auto", "ask": []},
+    {"auto_approve": True, "permission_mode": "default", "ask": ["Bash(rm *)"]},
+    {"auto_approve": True, "permission_mode": "default", "ask": [], "rcon_root": "/srv/lab", "rcon_ask": ["stop"]},
 ])
 def test_invalid_configs(overrides: dict[str, object]) -> None:
     with pytest.raises(ConfigError):
         make_config(**overrides)
+
+
+def test_auto_approve_prompt() -> None:
+    text = system_prompt(make_config(auto_approve=True, permission_mode="default", ask=[]))
+    assert "AskUserQuestion" in text and "Who may answer your questions" in text
+    assert "waits for an approver" not in text and "sent to the\n  approvers" not in text
 
 
 def test_roster_needs_one_owner() -> None:
