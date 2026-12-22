@@ -279,6 +279,7 @@
         };
     };
 
+    # Saya / Tsugumi
     devShells.x86_64-linux.default = pkgs.mkShell {
       packages = [
         checkRustTools
@@ -295,6 +296,9 @@
 
       RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
     };
+
+    # Kaho
+    devShells.aarch64-darwin.default = nixpkgs.legacyPackages.aarch64-darwin.mkShell { };
 
     darwinConfigurations.kaho = nix-darwin.lib.darwinSystem {
       modules = [
