@@ -36,9 +36,10 @@ What differs from production in a clone:
 ### Lab servers
 
 - Each clone can run as `@UNIT@@<name>.service`: `systemctl
-  start|stop|restart|status @UNIT@@<name>`, and `journalctl -u
-  @UNIT@@<name>` for the console. Nothing else in systemctl works for
-  you. Never start a server as a child of your own shell.
+  start|stop|restart|status @UNIT@@<name>`. Its console is in
+  `@MOUNTS@/<name>/logs/latest.log`; you can't read the journal. Nothing
+  else in systemctl works for you. Never start a server as a child of
+  your own shell.
 - **One lab server at a time.** They share the lab's network, so a second
   one would fight over the same ports.
 - They never restart on their own. `start.py` still does its daily restart
