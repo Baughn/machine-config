@@ -60,6 +60,7 @@ in
     ./agent-board-saya.nix
     ./agent-sec.nix
     ./neon-git.nix
+    ./dadboard.nix
   ];
 
   ## Boot

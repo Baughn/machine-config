@@ -53,4 +53,11 @@ in
   "anidb-password.age".publicKeys = [ svein tsugumi ];
 
   "cloudflare-dyndns-token.age".publicKeys = [ svein saya tsugumi ];
+
+  # Dadboard (machines/tsugumi/dadboard.nix)
+  "dadboard.env.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "dadboard-altibox-adbkey.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "dadboard-altibox-adbkey.pub.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "dadboard-bundle-signing-key.pem.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "dadboard-cloudflared.env.age".publicKeys = [ svein sveinKaho tsugumi ];
 }

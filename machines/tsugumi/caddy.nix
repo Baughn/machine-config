@@ -249,6 +249,23 @@
         import headers
         reverse_proxy http://localhost:32400
       }
+
+      dad.brage.info {
+        import headers
+
+        handle /api/tablet/* {
+          reverse_proxy 127.0.0.1:8787
+        }
+
+        handle /healthz {
+          reverse_proxy 127.0.0.1:8787
+        }
+
+        handle {
+          import password
+          reverse_proxy 127.0.0.1:8787
+        }
+      }
     '';
   };
 

@@ -1,0 +1,21 @@
+{ config, pkgs, dadboard, ... }:
+
+{
+  services.dadboard = {
+    enable = true;
+    package = pkgs.callPackage "${dadboard}/server" { };
+    bind = "127.0.0.1:8787";
+    adbTunnelPort = 15555;
+    environmentFile = config.age.secrets."dadboard.env".path;
+    adbPrivateKeyFile = config.age.secrets."dadboard-altibox-adbkey".path;
+    adbPublicKeyFile = config.age.secrets."dadboard-altibox-adbkey.pub".path;
+    bundleSigningKeyFile = config.age.secrets."dadboard-bundle-signing-key.pem".path;
+    webAppDir = "${dadboard}/web/app";
+    familyContacts = "";
+
+    cloudflareTunnel = {
+      enable = true;
+      tokenEnvFile = config.age.secrets."dadboard-cloudflared.env".path;
+    };
+  };
+}

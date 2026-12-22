@@ -11,6 +11,7 @@
     mosh
     mpv
     neovim
+    nmap
     nodejs
     ripgrep
     rtorrent

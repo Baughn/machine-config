@@ -48,5 +48,31 @@
     "minecraft-watch-webhook".file = ../../secrets/minecraft-watch-webhook.age;
 
     "cloudflare-dyndns-token".file = ../../secrets/cloudflare-dyndns-token.age;
+
+    "dadboard.env" = {
+      file = ../../secrets/dadboard.env.age;
+      owner = "dadboard";
+      mode = "0400";
+    };
+    "dadboard-altibox-adbkey" = {
+      file = ../../secrets/dadboard-altibox-adbkey.age;
+      owner = "dadboard";
+      mode = "0400";
+    };
+    "dadboard-altibox-adbkey.pub" = {
+      file = ../../secrets/dadboard-altibox-adbkey.pub.age;
+      owner = "dadboard";
+      mode = "0444";
+    };
+    "dadboard-bundle-signing-key.pem" = {
+      file = ../../secrets/dadboard-bundle-signing-key.pem.age;
+      owner = "dadboard";
+      mode = "0400";
+    };
+    "dadboard-cloudflared.env" = {
+      file = ../../secrets/dadboard-cloudflared.env.age;
+      owner = "root";
+      mode = "0400";
+    };
   };
 }

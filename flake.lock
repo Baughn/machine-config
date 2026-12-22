@@ -67,6 +67,26 @@
         "type": "github"
       }
     },
+    "dadboard": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798229920,
+        "narHash": "sha256-3ElZkvqkykKLgwkAmuQBS2cGfSqzkAFfzXs2Lmuuhn0=",
+        "owner": "Baughn",
+        "repo": "dadboard",
+        "rev": "968cbce11bcb230f6b2302ef8857751bcd2c49de",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Baughn",
+        "repo": "dadboard",
+        "type": "github"
+      }
+    },
     "dessplay": {
       "inputs": {
         "crane": "crane_2",
@@ -367,6 +387,7 @@
         "agenix": "agenix",
         "combiner": "combiner",
         "crane": "crane",
+        "dadboard": "dadboard",
         "dessplay": "dessplay",
         "ganbot": "ganbot",
         "home-manager": "home-manager",
