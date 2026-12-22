@@ -7,9 +7,11 @@
     ./cachy-kernel.nix
     ./cli-tools.nix
     ./cloudflare-dyndns.nix
+    ./cpu-registry.nix
     ./discord-notify.nix
     ./dns.nix
     ./firejail.nix
+    ./game-watcher.nix
     ./home-manager.nix
     ./kernel-modules.nix
     ./magic-reboot.nix

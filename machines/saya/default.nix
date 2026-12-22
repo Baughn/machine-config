@@ -8,6 +8,7 @@
     ./ganbot.nix
     ./combiner.nix
     ./bp-stream.nix
+    ./cpu.nix
     ./game-watcher.nix
     ./nix-deploy.nix
     ./stationeers.nix

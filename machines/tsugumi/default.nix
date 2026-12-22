@@ -41,6 +41,7 @@ in
     ./rolebot.nix
     ./irctool.nix
     ./aniwatch.nix
+    ./cpu.nix
     ./minecraft.nix
     ./punch-remote.nix
     ./syncthing.nix

@@ -1,5 +1,6 @@
 mod affinity;
 mod config;
+mod cpu;
 mod detect;
 mod firewall;
 mod gpu;
@@ -16,7 +17,7 @@ use tracing::{info, warn};
 use tracing_subscriber::{prelude::*, EnvFilter};
 
 #[derive(Parser)]
-#[command(version, about = "Per-game firewall and service manager")]
+#[command(version, about = "Per-game firewall and service manager, and CPU policy")]
 struct Cli {
     /// Path to the TOML config file.
     #[arg(long)]
@@ -53,6 +54,7 @@ fn main() -> Result<()> {
     let poll_interval = Duration::from_millis(cfg.poll_interval_ms);
     let gpu_interval = Duration::from_millis(cfg.gpu_poll_interval_ms);
 
+    let mut cpu_policy = cfg.cpu.clone().map(|cpu| cpu::CpuPolicy::new(cpu, Instant::now()));
     let mut engine = rules::Engine::new(cfg).context("initialising rule engine")?;
     let mut active = detect::ActiveGames::new();
 
@@ -83,6 +85,9 @@ fn main() -> Result<()> {
             engine.on_game_stop(id);
         }
         engine.enforce_affinity(&scanned);
+        if let Some(policy) = &mut cpu_policy {
+            policy.tick(loop_start, !scanned.is_empty());
+        }
 
         if let Some(ref mut gpu) = gpu_monitor {
             if loop_start >= next_gpu_poll {
@@ -107,6 +112,9 @@ fn main() -> Result<()> {
 
     info!("shutdown signal received");
     engine.shutdown();
+    if let Some(policy) = &mut cpu_policy {
+        policy.shutdown(Instant::now());
+    }
     info!("game-watcher exiting");
     Ok(())
 }

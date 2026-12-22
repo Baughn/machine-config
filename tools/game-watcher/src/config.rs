@@ -16,6 +16,40 @@ pub struct Config {
     pub games: Vec<Game>,
     #[serde(default)]
     pub gpu_guards: Vec<GpuGuard>,
+    /// The CPU registry (cpu.rs, modules/cpu-registry.nix).
+    #[serde(default)]
+    pub cpu: Option<CpuConfig>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct CpuConfig {
+    /// Cpulists: the V-cache half, the other half, and both.
+    pub cache_cpus: String,
+    pub other_cpus: String,
+    pub all_cpus: String,
+    pub idle_after_seconds: u64,
+    pub interactive: Vec<String>,
+    pub batch: Vec<BatchUnit>,
+    /// Connections to these local ports mean somebody is here...
+    pub tcp_ports: Vec<u16>,
+    /// ...once they have lasted this long.
+    pub tcp_min_seconds: u64,
+    /// So does using a keyboard or mouse.
+    pub input: bool,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct BatchUnit {
+    pub unit: String,
+    #[serde(default)]
+    pub quota: Option<Quota>,
+}
+
+/// CPUQuota values, for units whose limit should also rise when nobody is here.
+#[derive(Debug, Deserialize, Clone)]
+pub struct Quota {
+    pub busy: String,
+    pub idle: String,
 }
 
 fn default_poll_interval() -> u64 {

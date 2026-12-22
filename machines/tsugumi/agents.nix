@@ -179,11 +179,8 @@ in
     };
   } // lib.listToAttrs (map labMergeUnit [ labs.main labs.assistant ]);
 
-  # Both runners together (LabAgent: 16 GB, 8 CPUs).
-  systemd.slices.lab-merge.sliceConfig = {
-    MemoryMax = "16G";
-    CPUQuota = "800%";
-  };
+  # Both runners together (LabAgent: 16 GB, 8 CPUs; the CPUQuota is in cpu.nix).
+  systemd.slices.lab-merge.sliceConfig.MemoryMax = "16G";
   # Each lab user may start and stop only its own runner.
   security.polkit.extraConfig = lib.concatMapStrings (lab: ''
     polkit.addRule(function (action, subject) {

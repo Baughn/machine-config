@@ -102,6 +102,7 @@ machines/
   kaho/terminfo/           # xterm-ghostty terminfo, built at HM activation
   saya/default.nix
   saya/hardware-configuration.nix
+  {saya,tsugumi}/cpu.nix   # who gets the V-cache cores (modules/cpu-registry.nix)
   saya/<feature>.nix       # ganbot, game-watcher, steam, restic, stationeers, nix-deploy
   saya/agents.nix          # the saya agent-channel identity (user in agent-user.nix, prompt in agents/)
   saya/agent-ship.{nix,py} # agent-ship@<commit>: push + deploy a saya-agent commit after Baughn's approval

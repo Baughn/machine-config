@@ -211,6 +211,9 @@
       minecraft-servers-vm = import ./tests/minecraft-servers-vm.nix { inherit pkgs; };
       minecraft-watch-vm = import ./tests/minecraft-watch-vm.nix { inherit pkgs; };
       minecraft-lab-vm = import ./tests/minecraft-lab-vm.nix { inherit pkgs; };
+      cpu-registry-vm = import ./tests/cpu-registry-vm.nix {
+        pkgs = import nixpkgs { inherit system; overlays = [ craneOverlay ]; };
+      };
       agent-board-vm = import ./tests/agent-board-vm.nix { inherit pkgs; };
       agent-channel-vm = import ./tests/agent-channel-vm.nix {
         # The bridge's CLI, claude-code, is unfree.
