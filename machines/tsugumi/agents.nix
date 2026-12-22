@@ -73,11 +73,18 @@ let
       };
     };
   };
+  # World-readable (some world-writable) and none of the labs' business: Baughn's and others'
+  # web roots and media, live snapshots, services' state (msgs 1584947552816603279, 1584948948294963434).
+  labHidden = [
+    "/srv/svein" "/srv/minecraft" "/srv/aquagon" "/run/minecraft-snapshot"
+    "/var/lib/silverbullet" "/var/lib/caddy" "/var/lib/sonarr" "/var/lib/radarr" "/var/lib/plex"
+    "/var/lib/unifi" "/var/lib/octoprint" "/var/lib/victron-monitor"
+  ];
   labOutboxUrl = lab: "http://10.171.0.1:${toString lab.outbox.port}/";
 
   # A lab agent's instance (minecraft-lab.nix): its lab's user, sandbox, directories
   # and units. tsugumi-lab works in labs.main, tsugumi-lab-assistant in labs.assistant.
-  labInstance = lab: { tokenFile, role, askAgents, extraDirs ? [ ], allow ? [ ] }: {
+  labInstance = lab: { tokenFile, role, askAgents, memoryMax, extraDirs ? [ ], allow ? [ ] }: {
     inherit tokenFile askAgents;
     # Bug reports turn up in the server's other channels (Baughn, msg 1575836411242745957).
     readChannels = true;
@@ -166,7 +173,18 @@ let
     # Files they hand over must be readable by tsugumi-minecraft, caddy and the other
     # lab; the bridge's default 0077 kept tripping that (Baughn, msg 1571310395787059402).
     # Their home is 0700 and the bridge's state 0700, so nothing private opens up.
-    serviceConfig = lab.serviceConfig // { UMask = "0022"; };
+    serviceConfig = lab.serviceConfig // {
+      UMask = "0022";
+      # What the agent runs itself (Gradle, replays) is outside the lab's slice. Unlimited, its
+      # batches lagged Incognito (msgs 1584946486507077764, 1584946897586618398).
+      MemoryMax = memoryMax;
+      # An out-of-memory job dies alone, not the bridge and its turn.
+      OOMPolicy = "continue";
+      CPUQuota = "600%";
+      CPUWeight = 20;
+      IOWeight = 20;
+      TasksMax = 2048;
+    };
   };
 in
 {
@@ -185,8 +203,8 @@ in
   };
 
   # Crash triggers, netcheck and the lab's status card go to the lab's agent.
-  me.minecraft.labs.main.agent = "tsugumi-lab";
-  me.minecraft.labs.assistant.agent = "tsugumi-lab-assistant";
+  me.minecraft.labs.main = { agent = "tsugumi-lab"; hiddenPaths = labHidden; };
+  me.minecraft.labs.assistant = { agent = "tsugumi-lab-assistant"; hiddenPaths = labHidden; };
 
   # Each lab agent lives in its lab's network namespace, beside its servers.
   systemd.services = {
@@ -319,6 +337,7 @@ in
     instances.tsugumi-lab = lib.recursiveUpdate (labInstance labs.main {
       tokenFile = config.age.secrets.agent-tsugumi-lab-discord.path;
       role = ./agents/tsugumi-lab.md;
+      memoryMax = "24G"; # its unit peaked at 12.7G in a day (2026-12-22)
       askAgents = [ "tsugumi-minecraft" "saya" "tsugumi-lab-assistant" "neon" ] ++ client;
       extraDirs = [ "/srv/towerview" ];
       allow = [
@@ -344,6 +363,7 @@ in
     instances.tsugumi-lab-assistant = labInstance labs.assistant {
       tokenFile = config.age.secrets.agent-tsugumi-lab-assistant-discord.path;
       role = ./agents/tsugumi-lab-assistant.md;
+      memoryMax = "16G";
       askAgents = [ "tsugumi-minecraft" "saya" "tsugumi-lab" "neon" ] ++ client;
     };
   };

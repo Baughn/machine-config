@@ -207,6 +207,12 @@ let
         gcroots = lib.mkOption { type = lib.types.str; readOnly = true; default = "/nix/var/nix/gcroots/minecraft-lab${suffix}"; };
         handover = lib.mkOption { type = lib.types.str; readOnly = true; default = "/srv/lab-handover${suffix}"; description = "Handover to production; the lab writes, tsugumi-minecraft reads."; };
         outboxDir = lib.mkOption { type = lib.types.str; readOnly = true; default = "/srv/lab-outbox${suffix}"; };
+        hiddenPaths = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          example = [ "/srv/media" ];
+          description = "Host directories the lab's units can't see, besides every home; missing ones are skipped.";
+        };
         serviceConfig = lib.mkOption {
           type = lib.types.attrsOf lib.types.anything;
           readOnly = true;
@@ -218,6 +224,18 @@ let
             PrivateTmp = true;
             NoNewPrivileges = true;
             BindReadOnlyPaths = [ "${resolvConf}:/etc/resolv.conf" ];
+            InaccessiblePaths = map (path: "-${path}") config.hiddenPaths;
+            # From Neon's review (msg 1583553089624080407 for its own unit, 1584947552816603279
+            # here). No RestrictSUIDSGID: git sets setgid on directories in the shared repos.
+            PrivateDevices = true;
+            PrivateIPC = true;
+            ProtectProc = "invisible";
+            ProtectKernelTunables = true;
+            ProtectKernelModules = true;
+            ProtectKernelLogs = true;
+            ProtectControlGroups = true;
+            LockPersonality = true;
+            RestrictNamespaces = true;
           };
         };
       };

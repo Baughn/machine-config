@@ -66,9 +66,8 @@ pkgs.testers.runNixOSTest {
       props = lab: let sandbox = nodes.machine.me.minecraft.labs.${lab}.serviceConfig; in
         pkgs.lib.concatStringsSep " " ([
           "-p User=${nodes.machine.me.minecraft.labs.${lab}.user}"
-          "-p NetworkNamespacePath=${sandbox.NetworkNamespacePath}"
-          "-p ProtectHome=yes" "-p NoNewPrivileges=yes" "-p PrivateTmp=yes"
-        ] ++ map (bind: "-p BindReadOnlyPaths=${bind}") sandbox.BindReadOnlyPaths);
+        ] ++ pkgs.lib.concatLists (pkgs.lib.mapAttrsToList (key: value: map (v:
+          "-p ${key}=${if builtins.isBool v then pkgs.lib.boolToYesNo v else toString v}") (pkgs.lib.toList value)) sandbox));
     in ''
       import shlex
 
