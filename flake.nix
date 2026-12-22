@@ -282,16 +282,16 @@
     # Saya / Tsugumi
     devShells.x86_64-linux.default = pkgs.mkShell {
       packages = [
-        checkRustTools
-        pkgs.cargo
-        pkgs.clippy
-        pkgs.cmake
-        pkgs.pkg-config
-        pkgs.rust-analyzer
-        pkgs.rustc
-        pkgs.rustfmt
-        pkgs.sqlite
-        pkgs.openssl
+        #checkRustTools
+        #pkgs.cargo
+        #pkgs.clippy
+        #pkgs.cmake
+        #pkgs.pkg-config
+        #pkgs.rust-analyzer
+        #pkgs.rustc
+        #pkgs.rustfmt
+        #pkgs.sqlite
+        #pkgs.openssl
       ];
 
       RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
