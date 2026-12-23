@@ -13,6 +13,7 @@
 # a second lab should be a simple config change.
 let
   labs = config.me.minecraft.labs;
+  pastaNetwork = import ../lib/pasta-network.nix { inherit lib pkgs; };
   serverLabs = lib.filterAttrs (_: lab: lab.servers) labs;
 
   # The root helper: lab clones here; snapshots and rollback too where the machine's
@@ -64,28 +65,6 @@ let
   resolvConf = pkgs.writeText "mclab-resolv.conf" ''
     nameserver 1.1.1.1
     nameserver 9.9.9.9
-  '';
-
-  # Output from the lab user's sockets (pasta carries every lab packet, so all of
-  # them) may go to the internet only: not to this host, not to private ranges.
-  # Replies on connections others opened (the login port forward) pass. A positive
-  # match and jump: packets without a socket (NDP, IGMP, WireGuard's kernel socket)
-  # match no skuid and must fall through to accept, not reach the drops.
-  fence = lab: pkgs.writeText "${lab.slice}-fence.nft" ''
-    table inet ${lab.fenceTable}
-    delete table inet ${lab.fenceTable}
-    table inet ${lab.fenceTable} {
-      chain output {
-        type filter hook output priority filter; policy accept;
-        meta skuid "${lab.user}" jump lab
-      }
-      chain lab {
-        ct direction reply accept
-        meta nfproto ipv6 drop
-        fib daddr type local drop
-        ip daddr { ${lib.concatStringsSep ", " lab.fenced} } drop
-      }
-    }
   '';
 
   stop = lab: pkgs.writeShellScript "${lab.unit}-stop" ''
@@ -330,7 +309,13 @@ let
         (lib.toInt (lib.last (lib.splitString ":" lab.remoteLogin.address)))
       ++ lib.optional (lab.outbox.port != null) lab.outbox.port;
 
-    systemd.services = {
+    # The namespace (<unit>-pasta) and its nftables fence (<unit>-fence).
+    systemd.services = pastaNetwork {
+      inherit (lab) unit user netns fenceTable fenced;
+      fenceFile = "${lab.slice}-fence.nft";
+      description = "the Minecraft lab";
+      forward = "127.0.0.1/${toString lab.loginPort}:25565";
+    } // {
       "${lab.unit}-login-remote" = lib.mkIf (lab.remoteLogin.address != null) {
         description = "Remote clients' way to the lab's login port";
         requires = [ "${lab.unit}-login-remote.socket" ];
@@ -345,80 +330,6 @@ let
           NoNewPrivileges = true;
           RestrictAddressFamilies = [ "AF_INET" "AF_UNIX" ];
           CapabilityBoundingSet = "";
-        };
-      };
-
-      "${lab.unit}-fence" = {
-        description = "Firewall for the Minecraft lab's traffic";
-        wantedBy = [ "multi-user.target" ];
-        before = [ "${lab.unit}-pasta.service" ];
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = "${pkgs.nftables}/bin/nft -f ${fence lab}";
-          ExecStop = "${pkgs.nftables}/bin/nft delete table inet ${lab.fenceTable}";
-        };
-      };
-
-      # User-mode networking: pasta runs as the lab user and makes the namespace
-      # itself (it can't re-enter a root-owned one after dropping privileges),
-      # so every lab packet leaves as a socket of the lab user's, which the fence
-      # restricts. Nothing is forwarded from the host into the namespace but the
-      # login port, and nothing from the namespace to the host's ports. The
-      # namespace is bind-mounted at lab.netns for the other lab units.
-      "${lab.unit}-pasta" = {
-        description = "Network namespace and internet access for the Minecraft lab";
-        wantedBy = [ "multi-user.target" ];
-        requires = [ "${lab.unit}-fence.service" ];
-        after = [ "${lab.unit}-fence.service" "network-online.target" ];
-        wants = [ "network-online.target" ];
-        path = [ pkgs.coreutils pkgs.util-linux ];
-        serviceConfig = {
-          User = lab.user;
-          Group = lab.user;
-          RuntimeDirectory = "${lab.unit}-pasta";
-          # --config-net copies the host's IPv4 setup once, at start, but
-          # network-online can come from IPv6 alone: on 2026-10-01 pasta
-          # started 3 s before dhcpcd's IPv4 lease, and the namespace had no
-          # route until a restart. Wait for an IPv4 default route first.
-          ExecStartPre = pkgs.writeShellScript "minecraft-lab-wait-ipv4" ''
-            for _ in $(${pkgs.coreutils}/bin/seq 60); do
-              [[ -n $(${pkgs.iproute2}/bin/ip -4 route show default) ]] && exit 0
-              ${pkgs.coreutils}/bin/sleep 1
-            done
-            echo "no IPv4 default route after 60 s" >&2
-            exit 1
-          '';
-          ExecStart = lib.escapeShellArgs [
-            "${pkgs.passt}/bin/pasta" "--foreground" "--quiet" "--config-net" "--ipv4-only" "--no-map-gw"
-            "-t" "127.0.0.1/${toString lab.loginPort}:25565" "-u" "none" "-T" "none" "-U" "none"
-            "--" "${pkgs.coreutils}/bin/sleep" "infinity"
-          ];
-          # pasta's command (sleep) runs in the new namespaces; find it by
-          # host pid, and never bind the host's own namespace by mistake.
-          ExecStartPost = "+${pkgs.writeShellScript "${lab.unit}-netns" ''
-            set -eu
-            host=$(readlink /proc/1/ns/net)
-            for _ in $(seq 100); do
-              for pid in $(cat /proc/"$MAINPID"/task/*/children 2>/dev/null); do
-                ns=$(readlink /proc/"$pid"/ns/net) || continue
-                if [[ $ns != "$host" ]]; then
-                  mkdir -p /run/netns
-                  umount ${lab.netns} 2>/dev/null || true
-                  touch ${lab.netns}
-                  mount --bind /proc/"$pid"/ns/net ${lab.netns}
-                  [[ $(stat -c %i ${lab.netns}) == "''${ns//[^0-9]/}" ]]
-                  exit 0
-                fi
-              done
-              sleep 0.1
-            done
-            echo "pasta's namespace not found" >&2
-            exit 1
-          ''}";
-          ExecStopPost = "+-${pkgs.util-linux}/bin/umount ${lab.netns}";
-          Restart = "on-failure";
-          RestartSec = "10s";
         };
       };
 
