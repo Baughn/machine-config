@@ -11,9 +11,17 @@ let
   # mergeHandover and the trigger files (format: the agent-channel triggerSources option).
   mergeHandover = "/srv/lab-handover-queue";
   handoverTrigger = "The lab's merge queue landed a change and wrote its handover; the note says where. "
-    + "Check and stage it as you would any lab handover (checksum, README, built on what is live). "
-    + "Passing the queue counts as Baughn's approval (msg 1573401987456831529); your usual rules for "
-    + "restarts and players still apply. Say in the channel what you staged.";
+    + "Check it as you would any lab handover (checksum, README, built on what is live). "
+    + "Passing the queue is not an approval: the submitter only names one (Baughn, msg 1585265851618037781). "
+    + "Before staging, look up every approval message the README cites (board_discord with its id) and check that "
+    + "it is Baughn's yes and covers the commits listed under it. It is either a message Baughn wrote, or an "
+    + "agent's question that Baughn answered: the bridge appends \"✅ answered\" with the choice and (baughn). A "
+    + "standing yes counts only for what it describes, so look at the commits themselves, not just the note. "
+    + "If an approval is missing, isn't Baughn's or doesn't cover a commit, or a commit is listed with "
+    + "no approval recorded and you find no yes from Baughn that covers it, don't stage: say in the channel which "
+    + "commits and why, and ask Baughn. "
+    + "If all is covered, stage it; your usual rules for restarts and players still apply. "
+    + "Say in the channel what you staged and which approvals you checked.";
   mergeResultTrigger = "Your merge queue job finished; the note has the outcome. If it landed, the queue "
     + "has handed it to ErisiAgent already: tell whoever was waiting, in their thread. If it was "
     + "rejected, find out why and fix or re-enqueue.";

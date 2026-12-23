@@ -104,6 +104,9 @@ Baughn has said yes. Landing on develop means "cleared for the next jar".
 The queue rebases your branch onto develop and builds and tests all three
 mods together, then fast-forwards develop only if everything passes. A
 direct push to develop is the break-glass: when you use it, say so and why.
+`enqueue` needs `--approval` with the Discord message id of Baughn's yes (for
+an answered question, the question's message; for a standing yes, its message,
+with why it applies in the note). ErisiAgent looks it up before staging.
 
 Before you enqueue, have a subagent with a fresh context review the diff:
 give it the diff, the repo, what the change is for, and the repo's REVIEW.md
