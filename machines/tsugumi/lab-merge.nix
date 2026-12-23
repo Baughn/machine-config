@@ -55,8 +55,7 @@ let
     HOME = stateDir;
     GIT_CONFIG_GLOBAL = gitConfig;
     LAB_MERGE_USERS = builtins.toJSON (lib.mapAttrs' (_: lab: lib.nameValuePair lab.user lab.agent) labs);
-    # The queue's state from when the labs ran it themselves.
-    LAB_MERGE_IMPORT = "${repos}/queue/state.json";
+    LAB_MERGE_HANDOVER = cfg.handover;
   };
   sandbox = {
     User = user;
@@ -69,6 +68,12 @@ let
   };
 in
 {
+  options.me.labMerge.handover = lib.mkOption {
+    type = lib.types.str;
+    readOnly = true;
+    default = "/srv/lab-handover-queue";
+    description = "Where the queue leaves jars for ErisiAgent; only the queue writes there.";
+  };
   options.me.labMerge.githubCredential = lib.mkOption {
     type = lib.types.nullOr lib.types.path;
     default = null;
@@ -87,6 +92,22 @@ in
     users.groups.lab-agents.members = [ user ];
     # The queue's card on the status page.
     me.agentBoard.users.${user} = "lab-merge";
+
+    # The queue writes, the labs and minecraft (ErisiAgent) read. The labs could once write here, so
+    # the ACL is spelled out, and Z takes over the handovers from then, which rollbacks may still
+    # use (in group lab-merge the labs are only "others"). root owns the directory because tmpfiles
+    # refuses a path that goes from one plain user's directory into another's.
+    systemd.tmpfiles.rules = let
+      acl = lib.concatStringsSep "," ([ "user::rwx" "user:${user}:rwx" "group::r-x" "user:minecraft:r-x" "mask::rwx" "other::---" ]
+        ++ map (entry: "default:${entry}") [ "user::rwx" "group::r-x" "user:minecraft:r-x" "mask::r-x" "other::---" ]);
+    in [
+      "d ${cfg.handover} 2770 root lab-agents -"
+      "a ${cfg.handover} - - - - ${acl}"
+      "Z ${cfg.handover}/* - ${user} ${user} -"
+    ];
+
+    # LabAgent: 16 GB, 8 CPUs; the CPUQuota is in cpu.nix.
+    systemd.slices.lab-merge.sliceConfig.MemoryMax = "16G";
 
     environment.systemPackages = [ client ];
     system.build.lab-merge-client = client;
@@ -156,7 +177,7 @@ in
           Type = "oneshot";
           Slice = "lab-merge.slice";
           ExecStart = "${script} run";
-          ReadWritePaths = [ repos "/srv/lab-handover-queue" "/var/lib/agent-triggers" ];
+          ReadWritePaths = [ repos cfg.handover "/var/lib/agent-triggers" ];
         };
       };
     };

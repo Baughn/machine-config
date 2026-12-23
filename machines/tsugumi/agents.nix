@@ -7,9 +7,9 @@ let
   consolidation = import ../../lib/agent-consolidation.nix;
   crashTrigger = "A Minecraft server crashed. Use the crash-analysis skill on the pending snapshot(s).";
   # The merge queue's landings go to ErisiAgent and the result to the lab agent without
-  # anyone polling (Baughn, msg 1573523617407570061). lab-merge writes the handover into
+  # anyone polling (Baughn, msg 1573523617407570061). lab-merge.nix writes the handover into
   # mergeHandover and the trigger files (format: the agent-channel triggerSources option).
-  mergeHandover = "/srv/lab-handover-queue";
+  mergeHandover = config.me.labMerge.handover;
   handoverTrigger = "The lab's merge queue landed a change and wrote its handover; the note says where. "
     + "Check it as you would any lab handover (checksum, README, built on what is live). "
     + "Passing the queue is not an approval: the submitter only names one (Baughn, msg 1585265851618037781). "
@@ -50,37 +50,6 @@ let
         (lib.replaceStrings [ "G" ] [ " GB" ] lab.memoryMax) (toString (lib.toInt (lib.removeSuffix "%" lab.cpuQuota) / 100))
         (toString lab.loginPort) lab.remoteLogin.address lab.outboxDir (labOutboxUrl lab) lab.handover ]
       (builtins.readFile ./agents/lab-common.md)) ] (builtins.readFile role));
-  # The merge queue's runner (/srv/lab-git/queue/lab-merge, proc/merge-queue) as its own unit:
-  # run from inside a bridge, a bridge restart (e.g. onto a deploy) killed it mid-gate
-  # (LabAgent, msg 1573506711623438369). One instance per lab user, in that lab's netns,
-  # started by `lab-merge run --detach`; lab-merge's own flock keeps it to one at a time.
-  labMergeUnit = lab: {
-    name = "lab-merge@${lab.user}";
-    value = {
-      description = "Lab merge queue runner (${lab.user})";
-      bindsTo = [ "${lab.unit}-pasta.service" ];
-      after = [ "${lab.unit}-pasta.service" ];
-      path = with pkgs; [ git python3 bash coreutils findutils gnused gnutar gzip unzip which ];
-      environment = {
-        JDK25 = "${pkgs.jdk25}";
-        JDK21 = "${pkgs.jdk21}";
-        HOME = "/var/lib/${lab.user}";
-        USER = lab.user;
-        GIT_CONFIG_COUNT = "1";
-        GIT_CONFIG_KEY_0 = "credential.https://github.com.helper";
-        GIT_CONFIG_VALUE_0 = "${labGitCredential}";
-      };
-      serviceConfig = lab.serviceConfig // {
-        Type = "oneshot";
-        User = lab.user;
-        Group = lab.user;
-        SupplementaryGroups = [ "lab-agents" ];
-        UMask = "0022";
-        Slice = "lab-merge.slice";
-        ExecStart = "/srv/lab-git/queue/lab-merge run";
-      };
-    };
-  };
   # World-readable (some world-writable) and none of the labs' business: Baughn's and others'
   # web roots and media, live snapshots, services' state (msgs 1584947552816603279, 1584948948294963434).
   labHidden = [
@@ -132,8 +101,7 @@ let
     skills.crash-analysis = ./agents/skills/crash-analysis;
     triggerSources.crash-analysis = crashTrigger;
     triggerSources.merge-result = mergeResultTrigger;
-    # Whichever lab runs the old queue tells the submitter, or the new one (lab-merge.nix).
-    triggerWriters.merge-result = [ labs.main.user labs.assistant.user "lab-merge" ];
+    triggerWriters.merge-result = [ "lab-merge" ];
     # No approvals or classifier: what matters is outside this user's sandbox, and the
     # requests only caused approval fatigue (Baughn, msg 1584945413721690123).
     autoApprove = true;
@@ -175,7 +143,6 @@ in
   me.minecraft.labs.main = { agent = "tsugumi-lab"; hiddenPaths = labHidden; };
   me.minecraft.labs.assistant = { agent = "tsugumi-lab-assistant"; hiddenPaths = labHidden; };
 
-  # The merge queue with its own user, beside the one the labs run until it has proved itself.
   me.labMerge.githubCredential = labGitCredential;
 
   # Each lab agent lives in its lab's network namespace, beside its servers.
@@ -188,21 +155,7 @@ in
       bindsTo = [ "${labs.assistant.unit}-pasta.service" ];
       after = [ "${labs.assistant.unit}-pasta.service" ];
     };
-  } // lib.listToAttrs (map labMergeUnit [ labs.main labs.assistant ]);
-
-  # Both runners together (LabAgent: 16 GB, 8 CPUs; the CPUQuota is in cpu.nix).
-  systemd.slices.lab-merge.sliceConfig.MemoryMax = "16G";
-  # Each lab user may start and stop only its own runner.
-  security.polkit.extraConfig = lib.concatMapStrings (lab: ''
-    polkit.addRule(function (action, subject) {
-      if (action.id == "org.freedesktop.systemd1.manage-units" &&
-          subject.user == "${lab.user}" &&
-          action.lookup("unit") == "lab-merge@${lab.user}.service" &&
-          ["start", "stop"].indexOf(action.lookup("verb")) >= 0) {
-        return polkit.Result.YES;
-      }
-    });
-  '') [ labs.main labs.assistant ];
+  };
 
   # Shared bare git repos for the two lab agents (lab-common.md), and the PAT's group.
   # setgid keeps new repos in the group; git init --shared=group sets the modes,
@@ -215,9 +168,6 @@ in
   systemd.tmpfiles.rules = [
     "d /srv/towerview 0755 ${labs.main.user} ${labs.main.user} -"
     "d /srv/lab-git 2770 root lab-agents -"
-    # The queue's handovers: both lab users write, minecraft (ErisiAgent) reads.
-    "d ${mergeHandover} 2770 root lab-agents -"
-    "A+ ${mergeHandover} - - - - user:minecraft:r-x,default:user:minecraft:r-x"
   ];
 
   me.agentChannel = {
@@ -247,8 +197,8 @@ in
       # crash_analysis.py (start.py, after an unrequested nonzero exit).
       triggerSources.crash-analysis = crashTrigger;
       triggerSources.lab-handover = handoverTrigger;
-      # The labs until the queue with its own user (lab-merge.nix) has landed a real entry.
-      triggerWriters.lab-handover = [ labs.main.user labs.assistant.user "lab-merge" ];
+      # Only the queue: a lab must not be able to announce a handover that skipped it.
+      triggerWriters.lab-handover = [ "lab-merge" ];
       # trainmod-watch.timer (its own user unit, ~/agent/tools/trainmod-watch.py) wakes it only
       # when a shippable trainmod release appears, instead of a 2-hourly turn (Baughn, msg 1582761611653816483).
       triggerSources.trainmod-watch = "A new trainmod release looks shippable; the note has the details. "

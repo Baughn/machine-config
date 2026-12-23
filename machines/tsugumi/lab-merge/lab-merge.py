@@ -51,7 +51,6 @@ def jdk_home(p):
 JDK25, JDK21 = jdk_home(JDK25), jdk_home(JDK21)
 WORK = os.environ.get('LAB_MERGE_WORK', os.path.join(QDIR, 'work'))   # (the runner's clones)
 GRADLE_HOME = os.environ.get('LAB_MERGE_GRADLE_HOME', os.path.join(WORK, 'gradle-home'))
-IMPORT = os.environ.get('LAB_MERGE_IMPORT', '')   # (a state.json to start from when there is none: the queue before it had its own user)
 PUSH_GITHUB = os.environ.get('LAB_MERGE_GITHUB') == '1'
 AGENT = 'lab-merge'   # (the committer of rebased commits)
 # Who may use the queue: unix user -> agent id.
@@ -195,11 +194,6 @@ def bare(repo):
 def setup():
     os.makedirs(QDIR, exist_ok=True)
     os.makedirs(LOGS, exist_ok=True)
-    if IMPORT and not os.path.exists(STATE) and os.path.exists(IMPORT):
-        with Locked('state.lock'):
-            if not os.path.exists(STATE):
-                with open(IMPORT) as f:
-                    save(json.load(f))
 
 
 # ---- commands

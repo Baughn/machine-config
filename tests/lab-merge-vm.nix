@@ -72,7 +72,6 @@ pkgs.testers.runNixOSTest {
       users.groups.triggers.members = [ "lab-merge" ];
       systemd.tmpfiles.rules = [
         "d /srv/lab-git 2770 root lab-agents -"
-        "d /srv/lab-handover-queue 2750 lab-merge lab-agents -"
         "d /var/lib/agent-triggers 0755 root root -"
         "d /var/lib/agent-triggers/tsugumi-minecraft 1730 minecraft triggers -"
         "d /var/lib/agent-triggers/tsugumi-lab 1730 mclab triggers -"
@@ -115,7 +114,7 @@ pkgs.testers.runNixOSTest {
     APPROVAL = "--approval 1000000000000000001"
     GIT = "git -c user.name=t -c user.email=t@t -c safe.directory='*'"
 
-    with subtest("setup: the labs' repos, and the queue they kept before"):
+    with subtest("setup: the labs' repos"):
         machine.succeed("install -d -o mclab /tmp/home-mclab", "install -d -o mclab-assistant /tmp/home-mclab-assistant",
                         "install -d -o stranger /tmp/home-stranger")
         for repo in ("eln", "stasis", "watershed"):
@@ -123,9 +122,23 @@ pkgs.testers.runNixOSTest {
                  "cp ${gradlew} gradlew; echo exit 0 > spec/check.sh; echo base > content.txt; echo build > .gitignore; "
                  f"git add -A; {GIT} commit -qm base; git init -q --bare --shared=group /srv/lab-git/{repo}.git; "
                  f"git remote add o /srv/lab-git/{repo}.git; git push -q o develop")
-        old = {"next": 41, "entries": [{"id": 40, "repo": "eln", "branch": "old", "sha": "0", "by": "mclab",
-                                        "status": "rejected", "why": "before"}]}
-        user("mclab", "mkdir /srv/lab-git/queue; echo " + shlex.quote(json.dumps(old)) + " > /srv/lab-git/queue/state.json")
+
+    with subtest("handovers from when the labs wrote them become read-only to them"):
+        old = "/srv/lab-handover-queue/1-eln-old"
+        machine.succeed("${pkgs.acl}/bin/setfacl -b /srv/lab-handover-queue", "chown root:lab-agents /srv/lab-handover-queue",
+                        "chmod 2770 /srv/lab-handover-queue",
+                        "${pkgs.acl}/bin/setfacl -m user:minecraft:r-x,default:user:minecraft:r-x /srv/lab-handover-queue")
+        user("mclab", f"umask 0002; mkdir {old}; echo jar > {old}/old.jar; chmod 2775 {old}; chmod 664 {old}/old.jar")
+        user("mclab-assistant", f"echo more >> {old}/old.jar")
+        machine.succeed("systemd-tmpfiles --create --prefix=/srv/lab-handover-queue")
+        for name in ("mclab", "mclab-assistant"):
+            user(name, f"cat {old}/old.jar")
+            user(name, f"echo x >> {old}/old.jar", success=False)
+            user(name, f"touch {old}/new", success=False)
+            user(name, f"chmod 777 {old}", success=False)
+            user(name, "touch /srv/lab-handover-queue/new", success=False)
+        machine.succeed(f"sudo -u minecraft cat {old}/old.jar")
+        machine.fail(f"sudo -u stranger cat {old}/old.jar")
 
     def branch(name, text):
         user("mclab", f"cd /tmp/home-mclab/eln; git fetch -q o; git checkout -q -B {name} o/develop; echo {text} > content.txt; "
@@ -138,15 +151,16 @@ pkgs.testers.runNixOSTest {
                                    "-p Environment=PATH=/run/current-system/sw/bin -- bash -c " + shlex.quote(command))
         machine.wait_for_unit("${lab.unit}-pasta.service")
         out = sandboxed(f"lab-merge enqueue eln one {APPROVAL} -m 'two\nlines'")
-        assert "queued #41" in out, out
+        assert "queued #1:" in out, out
         sandboxed("lab-merge run --detach")
-        entry = finished(41)
+        entry = finished(1)
         assert entry["status"] == "merged" and entry["by"] == "mclab-assistant", entry
         assert user("mclab", "git -C /srv/lab-git/eln.git show develop:content.txt").strip() == "first"
         folder = "/srv/lab-handover-queue/" + entry["handover"]
         machine.succeed(f"cd {folder} && sha256sum -c SHA256SUMS && grep -q 1000000000000000001 README.md")
         assert machine.succeed(f"stat -c %U {folder} {folder}/README.md").split() == ["lab-merge"] * 2
         user("mclab", f"cat {folder}/README.md")
+        machine.succeed(f"sudo -u minecraft sh -c 'cd {folder} && sha256sum -c SHA256SUMS && cat README.md'")
         note = machine.succeed("cat /var/lib/agent-triggers/tsugumi-minecraft/*.json")
         assert "lab-handover" in note and "1000000000000000001" in note, note
         assert "MERGED" in machine.succeed("cat /var/lib/agent-triggers/tsugumi-lab-assistant/*.json")
@@ -154,8 +168,8 @@ pkgs.testers.runNixOSTest {
 
     with subtest("the labs see the queue: status, log, card"):
         out = user("mclab", "lab-merge status")
-        assert "runner: idle" in out and "#41" in out and "#40" in out, out
-        assert "exit 0" in user("mclab", "lab-merge log 41")
+        assert "runner: idle" in out and "#1 " in out, out
+        assert "exit 0" in user("mclab", "lab-merge log 1")
         assert "runner started" in user("mclab", "cat /var/lib/lab-merge/logs/runner-*.log")
         user("mclab", "lab-merge card")
         cards = user("mclab", "curl -sf --unix-socket /run/agent-board/api.sock http://board/status")

@@ -8,7 +8,7 @@ in
   me.cpu = {
     interactive = map (world: "minecraft@${world}.service") config.me.minecraft.autostart;
     batch = {
-      # Both merge runners together. 8 cores while players share the memory bus.
+      # The merge queue (lab-merge.nix). 8 cores while players share the memory bus.
       "lab-merge.slice".quota = { busy = "800%"; idle = "2400%"; };
     }
     // lib.mapAttrs' (_: lab: lib.nameValuePair "${lab.slice}.slice" { }) labs
