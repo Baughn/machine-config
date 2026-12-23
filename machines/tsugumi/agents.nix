@@ -109,7 +109,7 @@ let
     rcon.ask = [ ];
     # Long lab/client test loops need many agent round trips (Baughn, msg 1560278875378950235).
     limits.bot_streak = 60;
-    path = [ config.system.build.minecraft-lab-client labGh ];
+    path = [ config.system.build.minecraft-lab-client config.system.build.lab-merge-client labGh ];
     environment = {
       # git push to https://github.com/… authenticates with the PAT, no setup needed.
       GIT_CONFIG_COUNT = "2";
@@ -132,8 +132,8 @@ let
     skills.crash-analysis = ./agents/skills/crash-analysis;
     triggerSources.crash-analysis = crashTrigger;
     triggerSources.merge-result = mergeResultTrigger;
-    # Whichever lab runs the queue tells the submitter.
-    triggerWriters.merge-result = [ labs.main.user labs.assistant.user ];
+    # Whichever lab runs the old queue tells the submitter, or the new one (lab-merge.nix).
+    triggerWriters.merge-result = [ labs.main.user labs.assistant.user "lab-merge" ];
     # No approvals or classifier: what matters is outside this user's sandbox, and the
     # requests only caused approval fatigue (Baughn, msg 1584945413721690123).
     autoApprove = true;
@@ -174,6 +174,9 @@ in
   # Crash triggers, netcheck and the lab's status card go to the lab's agent.
   me.minecraft.labs.main = { agent = "tsugumi-lab"; hiddenPaths = labHidden; };
   me.minecraft.labs.assistant = { agent = "tsugumi-lab-assistant"; hiddenPaths = labHidden; };
+
+  # The merge queue with its own user, beside the one the labs run until it has proved itself.
+  me.labMerge.githubCredential = labGitCredential;
 
   # Each lab agent lives in its lab's network namespace, beside its servers.
   systemd.services = {
@@ -244,7 +247,8 @@ in
       # crash_analysis.py (start.py, after an unrequested nonzero exit).
       triggerSources.crash-analysis = crashTrigger;
       triggerSources.lab-handover = handoverTrigger;
-      triggerWriters.lab-handover = [ labs.main.user labs.assistant.user ];
+      # The labs until the queue with its own user (lab-merge.nix) has landed a real entry.
+      triggerWriters.lab-handover = [ labs.main.user labs.assistant.user "lab-merge" ];
       # trainmod-watch.timer (its own user unit, ~/agent/tools/trainmod-watch.py) wakes it only
       # when a shippable trainmod release appears, instead of a 2-hourly turn (Baughn, msg 1582761611653816483).
       triggerSources.trainmod-watch = "A new trainmod release looks shippable; the note has the details. "

@@ -55,6 +55,7 @@ in
     ./victron-monitor.nix
     ./saya-agent.nix
     ./agent-board.nix
+    ./lab-merge.nix
     ./agent-board-discord.nix
     ./agent-board-saya.nix
     ./agent-sec.nix

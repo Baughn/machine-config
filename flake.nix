@@ -211,6 +211,11 @@
       minecraft-servers-vm = import ./tests/minecraft-servers-vm.nix { inherit pkgs; };
       minecraft-watch-vm = import ./tests/minecraft-watch-vm.nix { inherit pkgs; };
       minecraft-lab-vm = import ./tests/minecraft-lab-vm.nix { inherit pkgs; };
+      lab-merge-vm = import ./tests/lab-merge-vm.nix { inherit pkgs; };
+      lab-merge = pkgs.runCommand "lab-merge-tests" { nativeBuildInputs = [ pkgs.python3 pkgs.git ]; } ''
+        python3 -B ${./tests/lab_merge_commit_test.py} ${./machines/tsugumi/lab-merge/lab-merge.py}
+        touch "$out"
+      '';
       cpu-registry-vm = import ./tests/cpu-registry-vm.nix {
         pkgs = import nixpkgs { inherit system; overlays = [ craneOverlay ]; };
       };

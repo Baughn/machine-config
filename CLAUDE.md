@@ -112,6 +112,7 @@ machines/
   tsugumi/hardware-configuration.nix
   tsugumi/<service>.nix    # caddy, minecraft, monitoring, redis, rendezvous, ...
   tsugumi/agents.nix       # tsugumi agent-channel identities (prompts and skills in agents/)
+  tsugumi/lab-merge.nix    # the lab agents' merge queue: own user, command socket, runner unit (script in lab-merge/)
   tsugumi/agent-board.nix  # the agents' message board: API socket (uid identity), HTML at agents.brage.info
 modules/
   default.nix              # plain imports list
@@ -144,6 +145,7 @@ modules/
 lib/
   ssh-keys.nix             # shared authorized-key lists for explicit users
   agent-roster.nix         # Discord IDs of the agent channel's humans and agents
+  pasta-network.nix        # a fenced network namespace for one user's units (the labs, lab-merge)
   mk-crane-package.nix     # crane wrapper behind pkgs.mkCranePackage
   stationeers-access.nix   # punch access spec for the Stationeers server on saya
 tools/                     # Rust crates: agent-board, aniwatch, easel, game-watcher, irc-tool,
