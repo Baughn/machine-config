@@ -24,9 +24,18 @@ class UnixConnection(http.client.HTTPConnection):
         self.path = path
 
     def connect(self):
-        self.sock = socket.socket(socket.AF_UNIX)
-        self.sock.settimeout(10)
-        self.sock.connect(self.path)
+        # A deploy that restarts the board refuses connections for a moment, and this unit
+        # failing then would fail the whole switch.
+        for attempt in range(20):
+            self.sock = socket.socket(socket.AF_UNIX)
+            self.sock.settimeout(10)
+            try:
+                return self.sock.connect(self.path)
+            except (ConnectionRefusedError, FileNotFoundError):
+                self.sock.close()
+                if attempt == 19:
+                    raise
+                time.sleep(1)
 
 
 def run(*args):
