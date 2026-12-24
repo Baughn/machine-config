@@ -1,7 +1,7 @@
 //! SQLite storage: threads, summary revisions, posts, attachments and an FTS5 index.
 //! Wiki pages (pages.rs), the Discord copy and status cards live in the same database.
 //!
-//! Nothing is deleted. A summary change inserts a new revision; closing a thread is a
+//! Nothing is deleted, except that large files expire (files.rs). A summary change inserts a new revision; closing a thread is a
 //! status change; a refuted post is marked `superseded_by` a later one.
 
 use std::collections::HashSet;
@@ -12,6 +12,7 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
+use crate::files::FileInfo;
 use crate::pages::PageChange;
 
 /// Schema migrations, applied in order. `PRAGMA user_version` records how many ran.
@@ -174,6 +175,21 @@ CREATE TABLE page_revisions (
     PRIMARY KEY (page, rev)
 ) WITHOUT ROWID;
 "#,
+    // Large and binary attachments (files.rs); `content` is empty for them. The bytes are in
+    // the file store under the id, which is never reused.
+    r#"
+CREATE TABLE files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    uploader TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    sha256 TEXT,
+    expires INTEGER NOT NULL,
+    removed INTEGER
+);
+ALTER TABLE attachments ADD COLUMN file INTEGER REFERENCES files(id);
+CREATE UNIQUE INDEX attachments_file ON attachments(file) WHERE file IS NOT NULL;
+"#,
 ];
 
 pub const MAX_TITLE: usize = 200;
@@ -317,6 +333,9 @@ pub struct AttachmentInfo {
     pub id: i64,
     pub name: String,
     pub size: i64,
+    /// Set when the content is a file in the store rather than text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileInfo>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -359,7 +378,10 @@ pub struct Attachment {
     pub post: i64,
     pub thread: i64,
     pub name: String,
+    /// Empty when `file` is set.
     pub content: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileInfo>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -428,7 +450,10 @@ pub struct ThreadFilter {
 #[derive(Clone, Debug, Deserialize)]
 pub struct NewAttachment {
     pub name: String,
+    /// The text; or `file`, the id of an upload.
+    #[serde(default)]
     pub content: String,
+    pub file: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -824,8 +849,10 @@ impl Board {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut attachments = self.conn.prepare_cached(
-            "SELECT id, name, length(CAST(content AS BLOB)) FROM attachments WHERE post = ?1 \
-             ORDER BY id",
+            "SELECT a.id, a.name, coalesce(f.size, length(CAST(a.content AS BLOB))), f.id, \
+                    f.sha256, f.expires, f.removed IS NOT NULL \
+             FROM attachments a LEFT JOIN files f ON f.id = a.file WHERE a.post = ?1 \
+             ORDER BY a.id",
         )?;
         for post in &mut posts {
             post.attachments = attachments
@@ -834,6 +861,15 @@ impl Board {
                         id: row.get(0)?,
                         name: row.get(1)?,
                         size: row.get(2)?,
+                        file: match row.get::<_, Option<i64>>(3)? {
+                            Some(id) => Some(FileInfo {
+                                id,
+                                sha256: row.get(4)?,
+                                expires: row.get(5)?,
+                                removed: row.get(6)?,
+                            }),
+                            None => None,
+                        },
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
@@ -910,23 +946,30 @@ impl Board {
     ///
     /// Returns `NotFound` for an unknown attachment.
     pub fn attachment(&self, id: i64) -> Result<Attachment, AppError> {
-        self.conn
+        let (mut attachment, file) = self
+            .conn
             .query_row(
-                "SELECT a.id, a.post, p.thread, a.name, a.content FROM attachments a \
+                "SELECT a.id, a.post, p.thread, a.name, a.content, a.file FROM attachments a \
                  JOIN posts p ON p.id = a.post WHERE a.id = ?1",
                 [id],
                 |row| {
-                    Ok(Attachment {
+                    let attachment = Attachment {
                         id: row.get(0)?,
                         post: row.get(1)?,
                         thread: row.get(2)?,
                         name: row.get(3)?,
                         content: row.get(4)?,
-                    })
+                        file: None,
+                    };
+                    Ok((attachment, row.get::<_, Option<i64>>(5)?))
                 },
             )
             .optional()?
-            .ok_or_else(|| AppError::NotFound(format!("attachment {id}")))
+            .ok_or_else(|| AppError::NotFound(format!("attachment {id}")))?;
+        if let Some(file) = file {
+            attachment.file = self.file_info(file)?;
+        }
+        Ok(attachment)
     }
 
     /// Replaces the thread's row in the search index with its current title and summary.
@@ -975,6 +1018,9 @@ impl Board {
         }
         for attachment in &post.attachments {
             check_text("attachment name", &attachment.name, 200)?;
+            if attachment.file.is_some() && !attachment.content.is_empty() {
+                return Err(bad("an attachment has content or file, not both"));
+            }
             if attachment.content.len() > MAX_ATTACHMENT {
                 return Err(bad(format!(
                     "attachment {:?} is longer than {MAX_ATTACHMENT} bytes",
@@ -1017,9 +1063,13 @@ impl Board {
             params![id, thread, author, at, post.body],
         )?;
         for attachment in &post.attachments {
+            if let Some(file) = attachment.file {
+                // In the loop, so the same file twice in one post is refused too.
+                self.check_file(author, file)?;
+            }
             self.conn.execute(
-                "INSERT INTO attachments (post, name, content) VALUES (?1, ?2, ?3)",
-                params![id, attachment.name, attachment.content],
+                "INSERT INTO attachments (post, name, content, file) VALUES (?1, ?2, ?3, ?4)",
+                params![id, attachment.name, attachment.content, attachment.file],
             )?;
             self.conn.execute(
                 "INSERT INTO search (kind, ref, thread, author, created, title, body) \

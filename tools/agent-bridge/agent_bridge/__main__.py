@@ -48,7 +48,8 @@ def run(config: Config) -> None:
         from .board import BoardClient, BoardConfig, BoardTools
         from .render import Roots
         client = BoardClient(BoardConfig(config.board.socket, config.board.url, board_token))
-        board = BoardTools(client, config.id, Roots((config.workdir, config.state), config.attachment_limit))
+        board = BoardTools(client, config.id, Roots((config.workdir, config.state), config.attachment_limit),
+                           config.state / "inbox")
 
     def session(bridge: Bridge) -> AgentSession:
         if config.backend == "agy":

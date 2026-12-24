@@ -164,6 +164,9 @@ in
   powerManagement.enable = true;
   powerManagement.powertop.enable = true;
 
+  # Outside every zrepl job below, so expired files free their space.
+  me.agentBoard.filesDataset = "stash/agent-board-files";
+
   ## ZFS replication with zrepl
   services.zrepl = {
     enable = true;

@@ -66,6 +66,16 @@ def _inside(path: Path, roots: tuple[Path, ...]) -> bool:
     return any(path == root or root in path.parents for root in roots)
 
 
+def source_path(entry: dict[str, Any], roots: Roots) -> Path:
+    """The file an attachment's `path` names, which must be inside the roots."""
+    path = Path(entry["path"]).resolve()
+    if not _inside(path, tuple(r.resolve() for r in roots.paths)):
+        raise PostError(f"{entry['path']} is outside the workdir and state directory")
+    if not path.is_file():
+        raise PostError(f"{entry['path']} is not a file")
+    return path
+
+
 def _attachment(entry: Any, roots: Roots) -> File:
     if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
         raise PostError("each attachment needs a name and either content or path")
@@ -75,12 +85,7 @@ def _attachment(entry: Any, roots: Roots) -> File:
     if isinstance(entry.get("content"), str):
         data = entry["content"].encode()
     elif isinstance(entry.get("path"), str):
-        path = Path(entry["path"]).resolve()
-        resolved_roots = tuple(r.resolve() for r in roots.paths)
-        if not _inside(path, resolved_roots):
-            raise PostError(f"{entry['path']} is outside the workdir and state directory")
-        if not path.is_file():
-            raise PostError(f"{entry['path']} is not a file")
+        path = source_path(entry, roots)
         if path.stat().st_size > roots.size_limit:
             raise PostError(f"{entry['path']} is larger than {roots.size_limit} bytes")
         data = path.read_bytes()

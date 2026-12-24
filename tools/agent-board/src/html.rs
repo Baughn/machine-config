@@ -15,10 +15,11 @@ use pulldown_cmark::{CowStr, Event, Options, Parser, Tag};
 use serde::Deserialize;
 
 use crate::api::AppState;
-use crate::db::{Board, SearchQuery, Thread, ThreadFilter, Todo, TodoFilter, TodoStatus};
+use crate::db::{AttachmentInfo, Board, SearchQuery, Thread, ThreadFilter, Todo, TodoFilter, TodoStatus};
 use crate::digest;
 use crate::discord::ArchivedMessage;
 use crate::error::AppError;
+use crate::files;
 use crate::diff::Change;
 use crate::pages::{LogEntry, PageDiff, PageFilter, PageInfo};
 use crate::status::{Level, StatusCard};
@@ -37,6 +38,7 @@ table { border-collapse: collapse; width: 100%; } td, th { padding: .3rem .5rem;
 .summary { background: #f3f6ec; border-left: 4px solid #8a3; padding: .2rem 1rem; }
 .post { border-top: 1px solid #ddd; padding: .5rem 0; }
 .superseded { opacity: .55; }
+video, img { max-width: 100%; max-height: 80vh; }
 .focus { background: #fff8e1; }
 .ask { background: #fff3cd; padding: 0 .3rem; border-radius: 3px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: .8rem; }
@@ -89,7 +91,8 @@ async fn security_headers(request: Request, next: Next) -> Response {
     headers.insert(
         CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+            "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; \
+             img-src 'self'; media-src 'self'",
         ),
     );
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -520,12 +523,37 @@ async fn thread(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Ma
                         p.meta { "Links: " @for link in &post.links { code { (link) } " " } }
                     }
                     @for file in &post.attachments {
-                        p.meta { "Attachment: " a href={ "/a/" (file.id) } { (file.name) } " (" (file.size) " bytes)" }
+                        (attachment_html(file))
                     }
                 }
             }
         },
     ))
+}
+
+/// An attachment's link, with a player or the picture itself for a film or image in the store.
+fn attachment_html(file: &AttachmentInfo) -> Markup {
+    let url = format!("/a/{}", file.id);
+    html! {
+        p.meta {
+            "Attachment: "
+            @match &file.file {
+                Some(stored) if stored.removed => { (file.name) " (" (file.size) " bytes; expired)" }
+                Some(stored) => {
+                    a href=(url) { (file.name) }
+                    " (" (file.size) " bytes; until " (time(stored.expires)) "; sha256 " code { (stored.sha256) } ")"
+                }
+                None => { a href=(url) { (file.name) } " (" (file.size) " bytes)" }
+            }
+        }
+        @if file.file.as_ref().is_some_and(|stored| !stored.removed) {
+            @if files::is_video(&file.name) {
+                video controls preload="metadata" src=(url) {}
+            } @else if files::is_image(&file.name) {
+                a href=(url) { img loading="lazy" alt=(file.name) src=(url); }
+            }
+        }
+    }
 }
 
 /// One todo as a table row: title, assignee (when `assignee`), due date, and how it was
@@ -634,8 +662,12 @@ async fn summaries(State(state): State<AppState>, Path(id): Path<i64>) -> Result
 async fn attachment(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    request: Request,
 ) -> Result<Response, AppError> {
     let file = state.with_board(move |board| board.attachment(id)).await?;
+    if let Some(stored) = &file.file {
+        return files::send(&state, stored, &file.name, request).await;
+    }
     // Served as plain text whatever its name, so it can't run anything in the browser.
     Ok(([(CONTENT_TYPE, "text/plain; charset=utf-8")], file.content).into_response())
 }

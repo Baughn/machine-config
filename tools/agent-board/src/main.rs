@@ -11,6 +11,7 @@ mod diff;
 mod digest;
 mod discord;
 mod error;
+mod files;
 mod html;
 mod lint;
 mod load;
@@ -116,6 +117,8 @@ struct Config {
     /// Who stands on the Obelisk of Changes (obelisk.rs).
     #[serde(default)]
     obelisk: obelisk::Config,
+    /// Where large attachments go (files.rs); text only when absent.
+    files: Option<files::FileStore>,
 }
 
 /// Looks up a user's uid in /etc/passwd.
@@ -192,6 +195,9 @@ fn read_config(path: &Path) -> anyhow::Result<Config> {
     serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
 }
 
+/// How long open connections may take to finish after SIGTERM.
+const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
 async fn serve(db: &Path, config: &Path) -> anyhow::Result<()> {
     let config = read_config(config)?;
     let (uids, tokens) = load_identities(&config)?;
@@ -199,7 +205,12 @@ async fn serve(db: &Path, config: &Path) -> anyhow::Result<()> {
     let state = AppState::new(board, uids, tokens)
         .with_private(config.private_agents.clone())
         .with_assignees(config.assignees.clone())
-        .with_obelisk(config.obelisk.clone());
+        .with_obelisk(config.obelisk.clone())
+        .with_files(config.files.clone());
+
+    if let Some(store) = state.files() {
+        tokio::spawn(files::sweep_loop(state.clone(), store));
+    }
 
     if let Some(file) = config.obelisk.file.clone() {
         // The fast feed, load.json, goes beside the document (load.rs).
@@ -266,10 +277,24 @@ async fn serve(db: &Path, config: &Path) -> anyhow::Result<()> {
         }
         tracing::info!("serving {name}");
     }
-    while let Some(result) = servers.join_next().await {
-        result??;
+    // A paused film keeps its connection open, so a graceful stop needs an end.
+    let deadline = async {
+        shutdown().await;
+        tokio::time::sleep(SHUTDOWN_GRACE).await;
+    };
+    let finished = async {
+        while let Some(result) = servers.join_next().await {
+            result??;
+        }
+        Ok(())
+    };
+    tokio::select! {
+        result = finished => result,
+        () = deadline => {
+            tracing::info!("stopping with connections still open");
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 async fn shutdown() {

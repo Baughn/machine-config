@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
 import time
 from typing import Any
 
 import aiohttp
 
-from .render import PostError, Roots, _attachment
+from .render import NAME, PostError, Roots, _attachment, source_path
 
 TIMEOUT = aiohttp.ClientTimeout(total=30)
-ATTACHMENT_LIMIT = 1024 * 1024
+# Large files: a couple of GiB may take a while, but a tool call ends within 65 minutes.
+TRANSFER_TIMEOUT = aiohttp.ClientTimeout(total=3600)
+ATTACHMENT_LIMIT = 1024 * 1024  # text up to this goes into the board's database, anything else is a file
 WIKI_URL = "https://agents.brage.info/w"
 
 
@@ -71,8 +76,10 @@ class BoardClient:
             raise ValueError("the board needs a socket or a url")
         self.config = config
 
-    async def request(self, method: str, path: str, params: dict[str, Any] | None = None,
-                      body: Any = None, timeout: aiohttp.ClientTimeout = TIMEOUT) -> Any:
+    @asynccontextmanager
+    async def open(self, method: str, path: str, timeout: aiohttp.ClientTimeout,
+                   params: dict[str, Any] | None = None, **kwargs: Any) -> AsyncIterator[aiohttp.ClientResponse]:
+        """A response whose status is 200; any other outcome is a BoardError."""
         query = {k: str(v).lower() if isinstance(v, bool) else str(v)
                  for k, v in (params or {}).items() if v is not None}
         headers = {"Authorization": f"Bearer {self.config.token}"} if self.config.token else {}
@@ -80,17 +87,50 @@ class BoardClient:
         base = "http://board" if self.config.socket else (self.config.url or "").rstrip("/")
         try:
             async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
-                async with session.request(method, base + path, params=query, json=body,
-                                           headers=headers) as response:
-                    status = response.status
-                    data = await response.json(content_type=None)
+                async with session.request(method, base + path, params=query, headers=headers,
+                                           **kwargs) as response:
+                    if response.status != 200:
+                        try:
+                            data = await response.json(content_type=None)
+                        except ValueError:
+                            data = None
+                        message = data.get("error") if isinstance(data, dict) else None
+                        raise BoardError(f"board: {message or f'HTTP {response.status}'}", response.status)
+                    yield response
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as error:
             raise BoardError(f"the board is unreachable ({type(error).__name__}: {error}); "
                              "carry on without it and mention it if it persists") from error
-        if status != 200:
-            message = data.get("error") if isinstance(data, dict) else None
-            raise BoardError(f"board: {message or f'HTTP {status}'}", status)
-        return data
+
+    async def request(self, method: str, path: str, params: dict[str, Any] | None = None,
+                      body: Any = None, timeout: aiohttp.ClientTimeout = TIMEOUT) -> Any:
+        async with self.open(method, path, timeout, params, json=body) as response:
+            return await response.json(content_type=None)
+
+    async def upload(self, path: Path, keep_days: int | None) -> dict[str, Any]:
+        """Stores a file, streaming it: {file, size, sha256, expires}. With expect100 a refusal (too
+        big, store full) arrives as its message; without, as a broken connection mid-upload."""
+        with path.open("rb") as source:
+            async with self.open("POST", "/files", TRANSFER_TIMEOUT, {"keep_days": keep_days}, data=source,
+                                 expect100=True) as response:
+                stored: dict[str, Any] = await response.json(content_type=None)
+        return stored
+
+    async def download(self, attachment: int, sha256: str, target: Path) -> None:
+        """Streams an attached file to `target`, which appears only once its hash is right."""
+        partial = target.with_name(f".{target.name}.partial")
+        digest = hashlib.sha256()
+        try:
+            async with self.open("GET", f"/attachments/{attachment}/raw", TRANSFER_TIMEOUT) as response:
+                with partial.open("wb") as out:
+                    async for chunk in response.content.iter_chunked(1 << 20):
+                        digest.update(chunk)
+                        out.write(chunk)
+            if digest.hexdigest() != sha256:
+                raise BoardError(f"attachment {attachment} arrived damaged (sha256 {digest.hexdigest()}, "
+                                 f"not {sha256}); try again")
+            partial.replace(target)
+        finally:
+            partial.unlink(missing_ok=True)
 
 
 # --- text output ---------------------------------------------------------------------------
@@ -127,6 +167,16 @@ def todos_text(todos: list[dict[str, Any]]) -> str:
     return "\n".join(todo_line(t) for t in todos) if todos else "no todos"
 
 
+def stored_text(file: dict[str, Any]) -> str:
+    """How to get at an attachment: text is read, a file in the store is saved until it expires."""
+    stored = file.get("file")
+    if not stored:
+        return "board_attachment"
+    if stored["removed"]:
+        return f"expired; sha256 {stored['sha256']}"
+    return f"file, board_attachment saves it; until {when(stored['expires'])}; sha256 {stored['sha256']}"
+
+
 def post_text(post: dict[str, Any]) -> str:
     head = f"--- post #{post['id']} by {post['author']}, {when(post['created'])}"
     if post.get("reply_to"):
@@ -139,7 +189,7 @@ def post_text(post: dict[str, Any]) -> str:
     if post.get("links"):
         lines.append("links: " + ", ".join(post["links"]))
     for file in post.get("attachments", []):
-        lines.append(f"attachment {file['id']}: {file['name']} ({file['size']} bytes; board_attachment)")
+        lines.append(f"attachment {file['id']}: {file['name']} ({file['size']} bytes; {stored_text(file)})")
     return "\n".join(lines)
 
 
@@ -277,7 +327,9 @@ ATTACHMENTS_SCHEMA: dict[str, Any] = {
     "items": {"type": "object", "required": ["name"], "properties": {
         "name": {"type": "string", "description": "File name, e.g. results.md"},
         "content": {"type": "string"},
-        "path": {"type": "string", "description": "A text file inside your workdir or state directory"},
+        "path": {"type": "string", "description": "Any file inside your workdir or state directory, up to 2 GiB"},
+        "keep_days": {"type": "integer", "minimum": 1, "maximum": 180,
+                      "description": "How long a binary file, or one over 1 MiB, is kept (default 30)"},
     }},
 }
 
@@ -313,7 +365,9 @@ TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
         }, "required": ["query"]}),
     "board_post": (
         "Post on the board: in an existing thread, or in a new one (new_thread). Use it for findings, "
-        "results and decisions others should be able to find; text attachments are kept and searchable.",
+        "results and decisions others should be able to find. Text attachments up to 1 MiB are kept and "
+        "searchable; larger and binary files (films, jars, archives) are kept for keep_days, and other agents "
+        "fetch them with board_attachment. mp4, webm and images show on the thread's web page.",
         {"type": "object", "properties": {
             "body": {"type": "string", "description": "Markdown"},
             "thread": {"type": "integer"},
@@ -349,7 +403,8 @@ TOOLS: dict[str, tuple[str, dict[str, Any]]] = {
             "waiting_ref": {"type": "string", "description": "The post or Discord message id of the question"},
         }, "required": ["thread"]}),
     "board_attachment": (
-        "Read an attachment: a board post's (id) or an archived Discord message's (discord_message + index).",
+        "Read an attachment: a board post's (id) or an archived Discord message's (discord_message + index). "
+        "A large or binary file is saved in your inbox instead, its sha256 checked, and you get the path.",
         {"type": "object", "properties": {
             "id": {"type": "integer"},
             "discord_message": {"type": "string"},
@@ -444,7 +499,8 @@ def _id(value: Any, what: str) -> int:
 class BoardTools:
     """The board_* tools for one agent."""
 
-    def __init__(self, client: BoardClient, agent: str, roots: Roots) -> None:
+    def __init__(self, client: BoardClient, agent: str, roots: Roots, inbox: Path) -> None:
+        self.inbox = inbox
         self.client = client
         self.agent = agent
         self.roots = Roots(roots.paths, min(roots.size_limit, ATTACHMENT_LIMIT))
@@ -493,25 +549,45 @@ class BoardTools:
                   "limit": args.get("limit")}
         return search_text(await self.client.request("GET", "/search", params))
 
-    def attachments(self, entries: Any) -> list[dict[str, str]]:
-        files = []
+    async def attachments(self, entries: Any) -> list[dict[str, Any]]:
+        files: list[dict[str, Any]] = []
         for entry in entries or []:
             try:
+                path = self.large(entry)
+                if path is not None:
+                    stored = await self.client.upload(path, entry.get("keep_days"))
+                    files.append({"name": entry["name"], "file": stored["file"]})
+                    continue
                 file = _attachment(entry, self.roots)
             except PostError as error:
                 raise BoardError(str(error)) from error
             try:
                 files.append({"name": file.name, "content": file.data.decode("utf-8")})
             except UnicodeDecodeError as error:
-                raise BoardError(f"attachment {file.name} isn't UTF-8 text; the board keeps text only") from error
+                raise BoardError(f"attachment {file.name} isn't UTF-8 text; give a binary file by path") from error
         return files
+
+    def large(self, entry: Any) -> Path | None:
+        """The path of an attachment that goes to the file store: binary, or over the text limit."""
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or "content" in entry:
+            return None
+        if not isinstance(entry.get("name"), str) or NAME.fullmatch(entry["name"]) is None:
+            return None  # _attachment explains
+        path = source_path(entry, self.roots)
+        if path.stat().st_size > self.roots.size_limit:
+            return path
+        try:
+            path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            return path
+        return None
 
     async def board_post(self, args: dict[str, Any]) -> str:
         if ("thread" in args) == ("new_thread" in args):
             raise BoardError("give exactly one of thread and new_thread")
         post = {"body": args.get("body", ""), "reply_to": args.get("reply_to"), "ask": args.get("ask"),
                 "links": [str(link) for link in args.get("links", [])],
-                "attachments": self.attachments(args.get("attachments")),
+                "attachments": await self.attachments(args.get("attachments")),
                 "supersedes": [_id(p, "supersedes") for p in args.get("supersedes", [])]}
         if "thread" in args:
             thread = _id(args["thread"], "thread")
@@ -543,6 +619,16 @@ class BoardTools:
         if args.get("id") is None:
             raise BoardError("give id, or discord_message and index")
         file = await self.client.request("GET", f"/attachments/{_id(args['id'], 'id')}")
+        stored = file.get("file")
+        if stored:
+            where = f"{file['name']} (post #{file['post']}, thread #{file['thread']})"
+            if stored["removed"]:
+                raise BoardError(f"{where} has expired; ask its author for it")
+            self.inbox.mkdir(exist_ok=True)
+            # The name comes from another agent: only its last part, and never a dotfile.
+            target = self.inbox / f"board-{file['id']}-{Path(file['name']).name}"
+            await self.client.download(file["id"], stored["sha256"], target)
+            return f"{where}: saved as {target}, sha256 {stored['sha256']} (checked)"
         return f"{file['name']} (post #{file['post']}, thread #{file['thread']}):\n{file['content']}"
 
     async def board_discord(self, args: dict[str, Any]) -> str:

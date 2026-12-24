@@ -16,6 +16,10 @@ pkgs.testers.runNixOSTest {
         };
       }
     ];
+    # For the file store's dataset. The pool doesn't exist at boot: the test creates it.
+    virtualisation.emptyDiskImages = [ 1024 ];
+    boot.supportedFilesystems = [ "zfs" ];
+    networking.hostId = "feedbeef";
     users.groups.discord-notify = { };
     users.users.minecraft = { isNormalUser = true; };
     users.users.mclab = { isSystemUser = true; group = "mclab"; };
@@ -29,6 +33,7 @@ pkgs.testers.runNixOSTest {
     users.groups.poller = { };
     me.agentBoard = {
       users.poller = "discord";
+      filesDataset = "tank/agent-board-files";
       httpAddress = "127.0.0.1:8740";
       tokens.saya = pkgs.writeText "token" "test-token-0123456789abcdef0123456789";
       # The public half of the test key below (seed 0x07 * 32).
@@ -165,6 +170,38 @@ pkgs.testers.runNixOSTest {
         status = curl("proxy", "-o /dev/null -w '%{http_code}' -X POST " + HTML + f"/t/{thread}", success=False)
         assert status.strip() == "405", status
         curl("minecraft", HTML + "/", success=False)
+
+    with subtest("large files: upload, attach, fetch, play a range, and no store at first"):
+        def upload(user, success=True):
+            return curl(user, "-X POST --data-binary @/tmp/film " + API + "/files?keep_days=7", success)
+        # Without its store the board starts, serves everything else and refuses uploads.
+        machine.succeed("echo x > /tmp/film; chmod 644 /tmp/film")
+        assert "unavailable" in upload("mclab", success=False)
+        machine.fail("test -e /var/lib/agent-board-files/.agent-board-files")
+        machine.succeed("zpool create -O mountpoint=none tank /dev/vdb")
+        machine.succeed("systemctl restart agent-board-files.service agent-board.service")
+        assert machine.succeed("zfs get -H -o value quota tank/agent-board-files").strip() == "200G"
+        machine.succeed("mountpoint /var/lib/agent-board-files")
+        machine.succeed("head -c 50000000 /dev/urandom > /tmp/film; chmod 644 /tmp/film")
+        digest = machine.succeed("sha256sum /tmp/film").split()[0]
+        stored = json.loads(upload("mclab"))
+        assert stored["sha256"] == digest, stored
+        post("mclab", f"/threads/{thread}/posts", {
+            "body": "Film.", "attachments": [{"name": "film.mp4", "file": stored["file"]}]})
+        film = json.loads(curl("minecraft", API + f"/threads/{thread}"))["posts"][-1]["attachments"][0]
+        assert film["size"] == 50000000 and film["file"]["sha256"] == digest, film
+        fetched = machine.succeed("sudo -u minecraft curl -sf " + API + f"/attachments/{film['id']}/raw | sha256sum")
+        assert fetched.split()[0] == digest, fetched
+        url = HTML + f"/a/{film['id']}"
+        assert f'<video controls preload="metadata" src="/a/{film["id"]}">' in curl("proxy", HTML + f"/t/{thread}")
+        headers = curl("proxy", "-r 1000-1999 -D - -o /tmp/range " + url).lower()
+        assert "206" in headers and "content-range: bytes 1000-1999/50000000" in headers, headers
+        assert "video/mp4" in headers and "no-store" in headers and "media-src 'self'" in headers, headers
+        machine.succeed("head -c 2000 /tmp/film | tail -c 1000 | cmp - /tmp/range")
+        curl("proxy", BARE_HTML + f"/a/{film['id']}", success=False)
+        # A second start finds the dataset there, and the film with it.
+        machine.succeed("systemctl restart agent-board-files.service agent-board.service")
+        curl("proxy", "-o /dev/null " + url)
 
     with subtest("status cards show on the status page"):
         curl("mclab", "-X PUT -H 'content-type: application/json' -d "

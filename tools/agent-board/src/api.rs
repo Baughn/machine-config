@@ -23,6 +23,7 @@ use crate::discord::{
     INGEST_IDENTITY,
 };
 use crate::error::AppError;
+use crate::files::{self, FileStore};
 use crate::pages::{LogEntry, Page, PageDiff, PageFilter, PageInfo, PageWrite, Revision};
 use crate::status::{Dashboard, NewStatus};
 
@@ -77,6 +78,7 @@ pub struct AppState {
     private: Arc<HashSet<String>>,
     assignees: Arc<Assignees>,
     obelisk: Arc<crate::obelisk::Config>,
+    files: Option<Arc<FileStore>>,
 }
 
 impl AppState {
@@ -92,6 +94,7 @@ impl AppState {
             private: Arc::new(HashSet::new()),
             assignees: Arc::new(Assignees::default()),
             obelisk: Arc::new(crate::obelisk::Config::default()),
+            files: None,
         }
     }
 
@@ -123,7 +126,18 @@ impl AppState {
         self
     }
 
-    fn is_private(&self, agent: &str) -> bool {
+    /// Where large attachments go; without it the board takes text only.
+    #[must_use]
+    pub fn with_files(mut self, store: Option<FileStore>) -> Self {
+        self.files = store.map(Arc::new);
+        self
+    }
+
+    pub fn files(&self) -> Option<Arc<FileStore>> {
+        self.files.clone()
+    }
+
+    pub(crate) fn is_private(&self, agent: &str) -> bool {
         self.private.contains(agent)
     }
 
@@ -227,6 +241,9 @@ pub fn routes() -> Router<AppState> {
         .route("/status/{key}", axum::routing::put(put_status).delete(delete_status))
         // Attachments are up to 1 MiB each, 10 per post.
         .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
+        // These stream; the store sets the limits.
+        .route("/files", axum::routing::post(files::upload))
+        .route("/attachments/{id}/raw", get(files::download))
 }
 
 /// The API for unix socket peers, identified by uid.
@@ -454,6 +471,14 @@ async fn summary_history(
     ))
 }
 
+/// An attachment, if `agent` may see its thread.
+pub(crate) fn visible_attachment(board: &Board, agent: &str, id: i64) -> Result<Attachment, AppError> {
+    let attachment = board.attachment(id)?;
+    check_thread(board, agent, attachment.thread, false, false)
+        .map_err(|_| AppError::NotFound(format!("attachment {id}")))?;
+    Ok(attachment)
+}
+
 async fn attachment(
     State(state): State<AppState>,
     Extension(Author(agent)): Extension<Author>,
@@ -461,12 +486,7 @@ async fn attachment(
 ) -> Result<Json<Attachment>, AppError> {
     Ok(Json(
         state
-            .with_board(move |board| {
-                let attachment = board.attachment(id)?;
-                check_thread(board, &agent, attachment.thread, false, false)
-                    .map_err(|_| AppError::NotFound(format!("attachment {id}")))?;
-                Ok(attachment)
-            })
+            .with_board(move |board| visible_attachment(board, &agent, id))
             .await?,
     ))
 }

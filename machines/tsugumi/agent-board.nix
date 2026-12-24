@@ -11,6 +11,7 @@ let
   board = pkgs.callPackage ../../tools/agent-board { };
   roster = import ../../lib/agent-roster.nix;
   stateDir = "/var/lib/agent-board";
+  filesDir = "/var/lib/agent-board-files";
   obeliskDir = "/run/obelisk";
   configFile = pkgs.writeText "agent-board.json" (builtins.toJSON ({
     inherit (cfg) users;
@@ -28,6 +29,12 @@ let
       [ "tsugumi-lab-assistant" "tsugumi-minecraft" "tsugumi-lab" ];
     # The mod's feed, rewritten every 10 s; readable by the servers (group obelisk), not by all.
     obelisk.file = "${obeliskDir}/obelisk.json";
+    # Large attachments (board #108; Baughn, msg 1585664543970033849).
+    files = {
+      dir = filesDir;
+      max_file = 2 * 1024 * 1024 * 1024;
+      max_total = 150 * 1024 * 1024 * 1024;
+    };
   } // lib.optionalAttrs (cfg.discordPublicKey != null) {
     discord = {
       public_key = cfg.discordPublicKey;
@@ -102,6 +109,14 @@ in
         Public key (hex) of the Discord application answering `/board` (the archive bot),
         whose Interactions Endpoint URL is https://agents.brage.info/discord/interactions.
         Login links are off when null.
+      '';
+    };
+    filesDataset = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        ZFS dataset for large attachments, created if missing. Keep it out of zrepl's jobs:
+        in a snapshot, an expired file would go on taking up space. Null: a plain directory.
       '';
     };
     htmlGroup = lib.mkOption {
@@ -185,6 +200,30 @@ in
 
     environment.systemPackages = [ sessionsTool ];
 
+    # Where large attachments go. The board only wants this: without the marker file it refuses
+    # uploads and otherwise works, so nothing lands on /var when the dataset isn't mounted.
+    systemd.services.agent-board-files = {
+      description = "Agent board: store for large attachments";
+      wantedBy = [ "agent-board.service" ];
+      before = [ "agent-board.service" ];
+      after = [ "zfs-mount.service" "systemd-tmpfiles-setup.service" ];
+      path = [ pkgs.util-linux ] ++ lib.optional (cfg.filesDataset != null) config.boot.zfs.package;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = lib.optionalString (cfg.filesDataset != null) ''
+        if ! zfs list -H -o name ${cfg.filesDataset} >/dev/null 2>&1; then
+          zfs create -o mountpoint=${filesDir} -o quota=200G -o atime=off -o devices=off \
+            -o setuid=off -o exec=off ${cfg.filesDataset}
+        fi
+        mountpoint -q ${filesDir} || zfs mount ${cfg.filesDataset}
+      '' + ''
+        install -d -o agent-board -g agent-board -m 0700 ${filesDir}
+        touch ${filesDir}/.agent-board-files
+      '';
+    };
+
     systemd.services.agent-board = {
       description = "Agent board";
       requires = sockets;
@@ -198,7 +237,8 @@ in
         Group = "agent-board";
         StateDirectory = [ "agent-board" "agent-board/backup" ];
         StateDirectoryMode = "0700";
-        ReadWritePaths = [ obeliskDir ];
+        # "-": the board starts without its file store too.
+        ReadWritePaths = [ obeliskDir "-${filesDir}" ];
         Restart = "always";
         RestartSec = 5;
         # The sockets come from systemd, so the service itself never needs the network.

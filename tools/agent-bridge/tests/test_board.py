@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+import hashlib
 import logging
 from pathlib import Path
 from typing import Any
@@ -47,8 +48,16 @@ class FakeBoard:
         self.todos: list[dict[str, Any]] = []
         self.todos_broken = False
         self.todos_delay = 0.0
+        self.stored = b""
+        self.sha256 = ""
+        self.removed = False
 
     async def handle(self, request: web.Request) -> web.Response:
+        if request.path == "/files":
+            self.stored = await request.read()
+            self.sha256 = hashlib.sha256(self.stored).hexdigest()
+            self.requests.append((request.method, request.path, dict(request.query), request.content_length))
+            return web.json_response({"file": 5, "size": len(self.stored), "sha256": self.sha256, "expires": 0})
         body = await request.json() if request.can_read_body else None
         self.requests.append((request.method, request.path, dict(request.query), body))
         path = request.path
@@ -89,6 +98,11 @@ class FakeBoard:
                 return web.json_response({"error": "page mod/ea is at rev 3 (saya, 2026-10-02 13:00Z), not 2: "
                                                    "read it again and reapply your change"}, status=409)
             return web.json_response({**PAGE, "rev": 4, "current_rev": 4})
+        if path == "/attachments/31":
+            return web.json_response({"id": 31, "post": 22, "thread": 7, "name": "../film.mp4", "content": "",
+                                      "file": {"sha256": self.sha256, "expires": 0, "removed": self.removed}})
+        if path == "/attachments/31/raw":
+            return web.Response(body=self.stored)
         if path == "/threads/99":
             return web.json_response({"error": "thread 99 not found"}, status=404)
         return web.json_response({"error": "unexpected"}, status=500)
@@ -97,7 +111,7 @@ class FakeBoard:
 @pytest.fixture
 async def board(tmp_path: Path) -> AsyncIterator[tuple[FakeBoard, Path]]:
     fake = FakeBoard()
-    app = web.Application()
+    app = web.Application(client_max_size=8 << 20)
     app.router.add_route("*", "/{tail:.*}", fake.handle)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -108,7 +122,8 @@ async def board(tmp_path: Path) -> AsyncIterator[tuple[FakeBoard, Path]]:
 
 
 def tools_for(socket: Path, tmp_path: Path) -> BoardTools:
-    return BoardTools(BoardClient(BoardConfig(socket=socket)), "tsugumi-lab", Roots((tmp_path,), 8 << 20))
+    return BoardTools(BoardClient(BoardConfig(socket=socket)), "tsugumi-lab", Roots((tmp_path,), 8 << 20),
+                      tmp_path / "inbox")
 
 
 def test_text_output() -> None:
@@ -179,6 +194,44 @@ async def test_tools_call_the_api(board: tuple[FakeBoard, Path], tmp_path: Path)
     assert updated.startswith("updated: #7") and fake.requests[-1][3] == {"summary": "Done.", "status": "resolved"}
     assert updated.endswith(RESOLVE_NUDGE)
     assert RESOLVE_NUDGE not in await tools.call("board_summary", {"thread": 7, "status": "parked"})
+
+
+async def test_large_files(board: tuple[FakeBoard, Path], tmp_path: Path) -> None:
+    fake, socket = board
+    tools = tools_for(socket, tmp_path)
+
+    async def attach(name: str, **extra: Any) -> dict[str, Any]:
+        await tools.call("board_post", {"body": "x", "thread": 7, "attachments": [
+            {"name": name, "path": str(tmp_path / name), **extra}]})
+        sent: dict[str, Any] = fake.requests[-1][3]["attachments"][0]
+        return sent
+
+    # Binary, or text over 1 MiB, goes to the store; small text goes into the post.
+    (tmp_path / "film.mp4").write_bytes(b"\xff\xfe\x00" * 1_000_000)
+    assert await attach("film.mp4", keep_days=7) == {"name": "film.mp4", "file": 5}
+    assert fake.requests[-2] == ("POST", "/files", {"keep_days": "7"}, 3_000_000)
+    (tmp_path / "long.log").write_text("x" * (1024 * 1024 + 1))
+    assert await attach("long.log") == {"name": "long.log", "file": 5}
+    (tmp_path / "short.log").write_text("x")
+    assert await attach("short.log") == {"name": "short.log", "content": "x"}
+
+    # Saving: into the inbox whatever the name says, and only with the right hash.
+    result = await tools.call("board_attachment", {"id": 31})
+    saved = tmp_path / "inbox" / "board-31-film.mp4"
+    assert str(saved) in result and fake.sha256 in result
+    assert saved.read_bytes() == fake.stored
+    saved.unlink()
+    fake.stored = b"damaged"
+    with pytest.raises(BoardError, match="arrived damaged"):
+        await tools.call("board_attachment", {"id": 31})
+    assert list((tmp_path / "inbox").iterdir()) == []
+    fake.removed = True
+    with pytest.raises(BoardError, match="has expired"):
+        await tools.call("board_attachment", {"id": 31})
+
+    with pytest.raises(BoardError, match="outside the workdir"):
+        await tools.call("board_post", {"body": "x", "thread": 7,
+                                        "attachments": [{"name": "sh", "path": "/bin/sh"}]})
 
 
 async def test_todo_tools(board: tuple[FakeBoard, Path], tmp_path: Path) -> None:
@@ -322,10 +375,6 @@ async def test_tools_report_errors(board: tuple[FakeBoard, Path], tmp_path: Path
     with pytest.raises(BoardError, match="outside the workdir"):
         await tools.call("board_post", {"body": "x", "thread": 7,
                                         "attachments": [{"name": "p.txt", "path": "/etc/passwd"}]})
-    (tmp_path / "blob.bin").write_bytes(b"\xff\xfe\x00")
-    with pytest.raises(BoardError, match="isn't UTF-8"):
-        await tools.call("board_post", {"body": "x", "thread": 7,
-                                        "attachments": [{"name": "blob.bin", "path": str(tmp_path / "blob.bin")}]})
     gone = tools_for(tmp_path / "nothing.sock", tmp_path)
     with pytest.raises(BoardError, match="unreachable"):
         await gone.call("board_list", {})
