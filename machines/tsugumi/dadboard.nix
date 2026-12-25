@@ -4,6 +4,8 @@
   services.dadboard = {
     enable = true;
     package = pkgs.callPackage "${dadboard}/server" { };
+    # The family API and adb have no login of their own: local-web-access.nix
+    # keeps other local users off these ports (and adb's 5037). Change both.
     bind = "127.0.0.1:8787";
     adbTunnelPort = 15555;
     environmentFile = config.age.secrets."dadboard.env".path;

@@ -1,6 +1,14 @@
 { pkgs }:
 
 let
+  backendUsers = {
+    "3000" = "silverbullet";
+    "5037" = "dadboard";
+    "8123" = "minecraft";
+    "8124" = "minecraft";
+    "8787" = "dadboard";
+    "15555" = "dadboard";
+  };
   prefixUpdater = pkgs.writeScript "test-victron-prefixes" (
     "#!${pkgs.python3}/bin/python3 -I\n"
     + builtins.replaceStrings [ "@nft@" ] [ "${pkgs.nftables}/bin/nft" ]
@@ -36,7 +44,7 @@ pkgs.testers.runNixOSTest {
       ../machines/tsugumi/local-web-access.nix
       ../machines/tsugumi/static-web.nix
     ];
-    users.users = lib.genAttrs [ "caddy" "silverbullet" "minecraft" "outsider" ] (_: {
+    users.users = lib.genAttrs [ "caddy" "silverbullet" "minecraft" "dadboard" "outsider" ] (_: {
       isNormalUser = true;
     });
     environment.systemPackages = [ pkgs.curl pkgs.nftables ];
@@ -50,19 +58,21 @@ pkgs.testers.runNixOSTest {
       "f /var/lib/caddy/test-secret 0644 root root - private-content"
       "L /srv/svein/leak - - - - /var/lib/caddy/test-secret"
     ];
-    systemd.services = builtins.listToAttrs (map (port: {
-      name = "backend-${toString port}";
-      value = {
-        wantedBy = [ "multi-user.target" ];
-        serviceConfig = {
-          User = if port == 3000 then "silverbullet" else "minecraft";
-          ExecStart = "${pkgs.python3}/bin/python3 -m http.server ${toString port} --bind :: --directory /run";
-        };
+    systemd.services = lib.mapAttrs' (port: user: lib.nameValuePair "backend-${port}" {
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        User = user;
+        ExecStart = "${pkgs.python3}/bin/python3 -m http.server ${port} --bind :: --directory /run";
       };
-    }) [ 3000 8123 8124 ]);
+    }) backendUsers;
   };
   testScript = ''
+    import json
     import shlex
+
+    backend_users = json.loads('${builtins.toJSON backendUsers}')
+    # Caddy proxies the web backends, but has no business with adb.
+    adb_ports = ("5037", "15555")
 
     machine.start()
     machine.wait_for_unit("caddy-static.service")
@@ -75,9 +85,9 @@ pkgs.testers.runNixOSTest {
     assert "public-content" in machine.succeed(f"su -s /bin/sh caddy -c {shlex.quote(static_request)}")
     machine.fail(f"su -s /bin/sh outsider -c {shlex.quote(static_request)}")
     machine.fail(f"su -s /bin/sh caddy -c {shlex.quote(static_request + 'leak')}")
-    for port in (3000, 8123, 8124):
+    for port in backend_users:
         machine.wait_for_unit(f"backend-{port}.service")
-        machine.wait_for_open_port(port)
+        machine.wait_for_open_port(int(port))
 
     for address in ("8.8.8.8/32", "1.1.1.1/32", "2001:4860::1/128", "2606:4700::1/128"):
         machine.succeed(f"ip address add {address} dev lo")
@@ -93,14 +103,12 @@ pkgs.testers.runNixOSTest {
 
     def check_access():
         for host in ("127.0.0.1", "[::1]"):
-            for port in (3000, 8123, 8124):
+            for port, owner in backend_users.items():
                 request = f"curl --noproxy '*' --fail --max-time 2 -s http://{host}:{port}/"
-                owner = "silverbullet" if port == 3000 else "minecraft"
-                for user in ("root", "caddy", owner):
-                    machine.succeed(f"su -s /bin/sh {user} -c {shlex.quote(request)}")
-                machine.fail(f"su -s /bin/sh outsider -c {shlex.quote(request)}")
-                if port == 3000:
-                    machine.fail(f"su -s /bin/sh minecraft -c {shlex.quote(request)}")
+                allowed = {"root", owner} | (set() if port in adb_ports else {"caddy"})
+                for user in {"root", "caddy", "outsider", *backend_users.values()}:
+                    run = machine.succeed if user in allowed else machine.fail
+                    run(f"su -s /bin/sh {user} -c {shlex.quote(request)}")
 
     check_access()
     check_ingress()
