@@ -80,8 +80,8 @@ lib.mkIf enabled {
     customRoster = family.roster;
     tokenFile = config.age.secrets."agent-dadboard-discord".path;
     promptFile = ./agents/dadboard.md;
-    # Owner (and later sister as admin) can talk to Fixer; only owner approves ship.
-    triggers = [ "owner" "admin" ];
+    # The family (admins: roster) and Saya can start its turns; only the owner approves ship.
+    triggers = [ "owner" "admin" "agent" ];
     approvers = [ "owner" ];
     askAgents = [ "saya" ]; # NixOS-level changes (Baughn, msg 1586401078633562153)
     triggerSources.new-emails = newEmailsTrigger;

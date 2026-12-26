@@ -124,6 +124,17 @@ def test_roles_count_only_on_their_own_server() -> None:
     assert c.author(member(ALICE, 70), None).role is None
 
 
+def test_a_second_role_counts_only_where_the_roster_names_it() -> None:
+    family = [{**GUESTS[0], "roster": {**GUESTS[0]["roster"], "more_admin_role_ids": ["81"]}}]  # type: ignore[dict-item]
+    io = DiscordChat(make_config(guests=family))
+
+    def member(guild: int, *roles: int) -> Any:
+        return SimpleNamespace(id=5, guild=SimpleNamespace(id=guild), roles=[SimpleNamespace(id=r) for r in roles])
+
+    assert io.is_admin(member(70, 80)) and io.is_admin(member(70, 81))
+    assert not io.is_admin(member(70, 82)) and not io.is_admin(member(7, 81))
+
+
 def test_messages_from_another_server_are_marked() -> None:
     config = make_config(guests=GUESTS)
     c = DiscordChat(config)

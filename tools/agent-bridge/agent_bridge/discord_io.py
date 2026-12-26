@@ -86,7 +86,7 @@ class DiscordChat:
 
     def is_admin(self, member: Any) -> bool:
         roles = getattr(member, "roles", None) or []
-        return any(str(role.id) == self.roster(member).admin_role_id for role in roles)
+        return any(str(role.id) in self.roster(member).admin_roles for role in roles)
 
     async def member(self, guild_id: int, user_id: int) -> Any:
         guild = self.client.get_guild(guild_id)

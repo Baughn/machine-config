@@ -56,7 +56,7 @@ let
       customRoster = lib.mkOption {
         type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
         default = null;
-        description = "Optional per-instance roster table (guild_id, admin_role_id, humans, agents) for isolated private guilds.";
+        description = "Optional per-instance roster table (guild_id, admin_role_id, more_admin_role_ids, humans, agents) for isolated private guilds.";
       };
       guests = lib.mkOption {
         type = lib.types.listOf (lib.types.submodule {

@@ -57,6 +57,11 @@ class Roster:
     agents: tuple[Agent, ...]
     agents_role_id: str | None = None
     context_webhook_ids: frozenset[str] = frozenset()  # like the watchdog: context, never triggers
+    more_admin_role_ids: frozenset[str] = frozenset()  # count the same as admin_role_id
+
+    @property
+    def admin_roles(self) -> frozenset[str]:
+        return self.more_admin_role_ids | {self.admin_role_id}
 
     @property
     def owner(self) -> Human:
@@ -193,6 +198,7 @@ def parse_roster(data: dict[str, Any]) -> Roster:
         watchdog_webhook_id=str(data["watchdog_webhook_id"]) if data.get("watchdog_webhook_id") else None,
         agents_role_id=str(data["agents_role_id"]) if data.get("agents_role_id") else None,
         context_webhook_ids=frozenset(_strings(data, "context_webhook_ids")),
+        more_admin_role_ids=frozenset(_strings(data, "more_admin_role_ids")),
         humans=humans,
         agents=agents,
     )

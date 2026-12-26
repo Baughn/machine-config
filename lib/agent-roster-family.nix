@@ -6,6 +6,8 @@ let main = import ./agent-roster.nix; in {
   roster = {
     guild_id = "1586385158880239699";
     admin_role_id = "1586397939620782131";
+    # The family: everyone with this role may ask Fixer (Baughn, msg 1586496274318893070).
+    more_admin_role_ids = [ "1586496113857269760" ];
     humans = {
       baughn = { discord_id = main.humans.baughn.discordId; role = "owner"; };
       # Add sister once she creates a Discord account:
