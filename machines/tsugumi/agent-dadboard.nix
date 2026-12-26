@@ -1,14 +1,18 @@
 { config, lib, pkgs, ... }:
 # Fixer: private-guild Neon agent (gemini-4-neon-high via Antigravity CLI ACP)
-# running on tsugumi as the `dadboard` user for email triage, family coordination,
+# running on tsugumi as its own `fixer` user for email triage, family coordination,
 # TV/tablet diagnostics, and Discord-approved code/UI updates (`dadboard-ship@`).
+#
+# It reads mail that strangers write and runs any command without asking, so its user is the
+# boundary (Garibaldi's review, msg 1586438418764922894). It reaches dadboard only through the
+# API on 8787: not the mail password, the tablet token, the database, the adb key or adb.
 #
 # Inert until secrets/agent-dadboard-discord.age exists.
 # Sign in once on tsugumi with `dadboard-login` to link Svein's Gemini subscription.
 let
   family = import ../../lib/agent-roster-family.nix;
-  user = "dadboard";
-  home = "/var/lib/dadboard";
+  user = "fixer";
+  home = "/var/lib/fixer";
   workdir = "${home}/agent";
   repo = "${workdir}/dadboard";
   outbox = "${home}/outbox";
@@ -21,6 +25,21 @@ let
     [ -d ${repo}/.git ] && exit 0
     rm -rf ${repo}
     exec ${pkgs.jujutsu}/bin/jj git clone --colocate https://github.com/Baughn/dadboard.git ${repo}
+  '';
+
+  # Until 2026-12-26 Fixer ran as `dadboard`, in /var/lib/dadboard. Bring its notes, clone and
+  # Gemini sign-in over, once. Runs as root just before the bridge starts, but each side of the
+  # copy runs as its own user, so root follows no link. The old files stay where they are.
+  migrate = pkgs.writeShellScript "fixer-migrate" ''
+    set -euo pipefail
+    [ -e ${home}/.migrated ] && exit 0
+    if [ -d /var/lib/dadboard/agent ]; then
+      ${pkgs.util-linux}/bin/runuser -u dadboard -- ${pkgs.gnutar}/bin/tar -C /var/lib/dadboard \
+          --exclude='./dadboard.sqlite*' --exclude=./adb-home -cf - . \
+        | ${pkgs.util-linux}/bin/runuser -u ${user} -- ${pkgs.gnutar}/bin/tar -C ${home} --no-overwrite-dir -xf -
+      chown -hR ${user}:${user} /var/lib/agent-bridge/dadboard
+    fi
+    ${pkgs.util-linux}/bin/runuser -u ${user} -- touch ${home}/.migrated
   '';
 
   publish = pkgs.writeShellScriptBin "dadboard-publish" ''
@@ -51,16 +70,18 @@ lib.mkIf enabled {
     mode = "0400";
   };
 
-  # Ensure `dadboard` user has a shell & home ready for agy + jj/git.
   users.users.${user} = {
-    home = lib.mkForce home;
-    createHome = true;
+    isSystemUser = true;
+    group = user;
+    inherit home;
     shell = pkgs.bashInteractive;
   };
+  users.groups.${user} = { };
 
   environment.systemPackages = [ login ];
 
   systemd.tmpfiles.rules = [
+    "d ${home} 0700 ${user} ${user} -"
     "d ${workdir} 0700 ${user} ${user} -"
     "d ${outbox} 0755 ${user} ${user} -"
   ];
@@ -78,6 +99,7 @@ lib.mkIf enabled {
     approvers = [ "owner" ];
     askAgents = [ "saya" ]; # NixOS-level changes (Baughn, msg 1586401078633562153)
     triggerSources.new-emails = newEmailsTrigger;
+    triggerWriters.new-emails = [ "dadboard" ]; # the server, when mail arrives (dadboard.nix)
     ship = lib.mkIf shipReady {
       unit = "dadboard-ship";
       inherit repo;
@@ -90,7 +112,7 @@ lib.mkIf enabled {
       JJ_EMAIL = "dadboard-fixer@brage.info";
     };
     serviceConfig = {
-      ExecStartPre = [ "${clone}" ];
+      ExecStartPre = [ "+${migrate}" "${clone}" ];
       NoNewPrivileges = true;
       ProtectSystem = "strict";
       ProtectHome = true;

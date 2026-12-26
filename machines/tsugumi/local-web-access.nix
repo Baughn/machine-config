@@ -13,6 +13,7 @@ let
         tcp dport { 3000, 8123, 8124, 8787 } meta skuid "caddy" return
         tcp dport 3000 meta skuid "silverbullet" return
         tcp dport { 8123, 8124 } meta skuid "minecraft" return
+        tcp dport 8787 meta skuid "fixer" return
         # dadboard's web API, its adb server and its tunnel to the TV box.
         # Its cloudflared goes through Caddy, so it needs no exception.
         tcp dport { 5037, 8787, 15555 } meta skuid "dadboard" return

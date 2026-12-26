@@ -18,6 +18,7 @@ let
     test("can't read secrets or the board", () => {
       assert.throws(() => fs.readFileSync("/var/lib/victim"));
       assert.throws(() => fs.readdirSync("/var/lib/dadboard"));
+      assert.throws(() => fs.readdirSync("/var/lib/fixer"));
     });
     test("can't change the checkout", () => {
       assert.throws(() => fs.writeFileSync(new URL("../app/index.html", import.meta.url), "x"));
@@ -56,7 +57,6 @@ let
     assert "marker-42" in refused(ship.run_web_tests, repo)
 
     # The outbox: only a plain file is taken.
-    ship.BUNDLE.parent.mkdir(exist_ok=True)
     assert "no readable" in refused(ship.copy_bundle)
     ship.BUNDLE.symlink_to("/var/lib/victim")
     refused(ship.copy_bundle)
@@ -104,6 +104,7 @@ pkgs.testers.runNixOSTest {
       users.groups.dadboard = { };
       systemd.tmpfiles.rules = [
         "d /var/lib/dadboard 0755 dadboard dadboard -"
+        "d /var/lib/fixer/outbox 0755 root root -"
         "f /var/lib/victim 0600 root root - secret"
       ];
       systemd.services.backend = {
@@ -118,6 +119,7 @@ pkgs.testers.runNixOSTest {
         let unit = config.systemd.services."dadboard-ship@"; in {
           inherit (unit) path;
           serviceConfig = removeAttrs unit.serviceConfig [ "LoadCredential" "SuccessExitStatus" ] // {
+            ReadWritePaths = unit.serviceConfig.ReadWritePaths ++ [ "/var/lib/fixer/outbox" ]; # to plant bundles
             ExecStart = "${pkgs.python3}/bin/python3 -I ${driver} ${lib.removeSuffix " %i" unit.serviceConfig.ExecStart}";
           };
         };

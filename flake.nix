@@ -211,7 +211,8 @@
       local-web-access = import ./tests/local-web-access-vm.nix { inherit pkgs; };
       dadboard-vm = import ./tests/dadboard-vm.nix {
         inherit dadboard;
-        pkgs = import nixpkgs { inherit system; overlays = [ craneOverlay ]; };
+        # Fixer's CLI, antigravity-cli, is unfree.
+        pkgs = import nixpkgs { inherit system; config.allowUnfree = true; overlays = [ craneOverlay ]; };
       };
       dadboard-ship-vm = import ./tests/dadboard-ship-vm.nix {
         inherit dadboard;

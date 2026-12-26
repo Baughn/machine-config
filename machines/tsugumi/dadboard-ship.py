@@ -1,6 +1,6 @@
 """dadboard-ship COMMIT: push Fixer's Dadboard commit to GitHub main and OTA-push web/app after Svein's ✅.
 
-Runs as root (strictly outside Fixer's `dadboard` Unix user), started via polkit.
+Runs as root (strictly outside Fixer's `fixer` Unix user), started via polkit.
 Posts the approval request + full diff via the root-owned Discord webhook so Fixer
 cannot edit or forge it, waits for Svein's ✅ reaction, pushes to Baughn/dadboard main
 using the root-owned personal fine-grained GitHub PAT, and immediately signs & pushes
@@ -67,7 +67,7 @@ SANDBOX = [
     "RestrictNamespaces=yes",
     "NoNewPrivileges=yes",
     "CapabilityBoundingSet=",
-    "InaccessiblePaths=-/var/lib/dadboard",
+    "InaccessiblePaths=-/var/lib/dadboard -/var/lib/fixer",
     "MemoryMax=1G",
     "TasksMax=128",
     "RuntimeMaxSec=300",
@@ -234,7 +234,7 @@ def run_web_tests(repo):
 
 
 def own_database():
-    """Keep SQLite writable by dadboard.service. Fixer controls this folder: never follow a link."""
+    """Keep SQLite writable by dadboard.service, which owns this folder: never follow a link."""
     owner = pwd.getpwnam("dadboard")
     for path in DB_PATH.parent.glob("dadboard.sqlite*"):
         os.chown(path, owner.pw_uid, owner.pw_gid, follow_symlinks=False)

@@ -1,14 +1,14 @@
 { config, lib, pkgs, dadboard, ... }:
 # Dadboard: the family curation UI, signed UI bundles for the wall tablet, and the Altibox
 # ADB tunnel (dad.brage.info, behind Caddy). The code comes from the dadboard flake input.
-# Fixer, the family agent, runs as the same user: see agent-dadboard.nix.
+# Fixer, the family agent, has its own user and uses the API: see agent-dadboard.nix.
 let
   package = pkgs.callPackage "${dadboard}/server" { };
   webAppDir = "${dadboard}/web/app";
   secret = name: config.age.secrets.${name}.path;
   hasFixer = builtins.pathExists ../../secrets/agent-dadboard-discord.age;
-  # Wakes Fixer when mail arrives.
-  triggerDir = "/var/lib/agent-bridge/dadboard/triggers";
+  # Wakes Fixer when mail arrives (its triggerWriters).
+  triggerDir = "/var/lib/agent-triggers/dadboard";
 
   prestart = pkgs.writeShellScript "dadboard-prestart" ''
     set -euo pipefail
@@ -56,8 +56,8 @@ in
         "RUST_LOG=info,dadboard_server=info"
       ] ++ lib.optional hasFixer "DADBOARD_AGENT_TRIGGER_DIR=${triggerDir}";
       # Root, for the signing key. "!" and not "+", so that the sandbox below still applies:
-      # Fixer owns /var/lib/dadboard, can restart this by killing the server, and could leave
-      # links there to files elsewhere.
+      # the server parses strangers' mail and owns /var/lib/dadboard, where it could leave
+      # links to files elsewhere.
       ExecStartPre = "!${prestart}";
       ExecStart = "${package}/bin/dadboard-server serve";
       Restart = "on-failure";

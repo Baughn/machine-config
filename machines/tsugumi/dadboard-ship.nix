@@ -23,7 +23,7 @@ let
     + builtins.replaceStrings
       [ "@git@" "@node@" "@systemdRun@" "@dadboardServer@" "@bundle@" "@owner@" "@channel@" ]
       [ "${pkgs.git}/bin/git" "${pkgs.nodejs_24}/bin/node" "${pkgs.systemd}/bin/systemd-run" "${dadboardPkg}/bin/dadboard-server"
-        "/var/lib/dadboard/outbox/dadboard.bundle"
+        "/var/lib/fixer/outbox/dadboard.bundle"
         roster.humans.baughn.discordId
         family.channelId ]
       (builtins.readFile ./dadboard-ship.py)
@@ -63,7 +63,7 @@ lib.mkIf ready {
         "bundle-key:${config.age.secrets."dadboard-bundle-signing-key.pem".path}"
       ];
       TimeoutStartSec = "75min";
-      # Root, working in folders Fixer controls: whatever a link there points at stays read-only.
+      # Root, working in folders others control: whatever a link there points at stays read-only.
       ProtectSystem = "strict";
       ReadWritePaths = [ "/var/lib/dadboard" ];
       ProtectHome = true;
@@ -75,11 +75,11 @@ lib.mkIf ready {
     };
   };
 
-  # Fixer (user `dadboard`) may start dadboard-ship@<40-hex-commit>.service; the unit checks everything itself.
+  # Fixer (user `fixer`) may start dadboard-ship@<40-hex-commit>.service; the unit checks everything itself.
   security.polkit.extraConfig = ''
     polkit.addRule(function (action, subject) {
       if (action.id == "org.freedesktop.systemd1.manage-units" &&
-          subject.user == "dadboard" &&
+          subject.user == "fixer" &&
           /^dadboard-ship@[0-9a-f]{40}\.service$/.test(action.lookup("unit")) &&
           action.lookup("verb") == "start") {
         return polkit.Result.YES;

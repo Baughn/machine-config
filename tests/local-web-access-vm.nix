@@ -44,7 +44,7 @@ pkgs.testers.runNixOSTest {
       ../machines/tsugumi/local-web-access.nix
       ../machines/tsugumi/static-web.nix
     ];
-    users.users = lib.genAttrs [ "caddy" "silverbullet" "minecraft" "dadboard" "outsider" ] (_: {
+    users.users = lib.genAttrs [ "caddy" "silverbullet" "minecraft" "dadboard" "fixer" "outsider" ] (_: {
       isNormalUser = true;
     });
     environment.systemPackages = [ pkgs.curl pkgs.nftables ];
@@ -106,7 +106,8 @@ pkgs.testers.runNixOSTest {
             for port, owner in backend_users.items():
                 request = f"curl --noproxy '*' --fail --max-time 2 -s http://{host}:{port}/"
                 allowed = {"root", owner} | (set() if port in adb_ports else {"caddy"})
-                for user in {"root", "caddy", "outsider", *backend_users.values()}:
+                allowed |= {"fixer"} if port == "8787" else set()
+                for user in {"root", "caddy", "fixer", "outsider", *backend_users.values()}:
                     run = machine.succeed if user in allowed else machine.fail
                     run(f"su -s /bin/sh {user} -c {shlex.quote(request)}")
 
