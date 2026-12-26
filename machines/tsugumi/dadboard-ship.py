@@ -5,13 +5,18 @@ Posts the approval request + full diff via the root-owned Discord webhook so Fix
 cannot edit or forge it, waits for Svein's ✅ reaction, pushes to Baughn/dadboard main
 using the root-owned personal fine-grained GitHub PAT, and immediately signs & pushes
 any updated `web/app/` bundle straight to Dad's wall tablet.
+
+Until he approves, the commit is untrusted: its web tests run as a throwaway user
+without network or secrets (SANDBOX).
 """
 
 import fcntl
 import json
 import os
 from pathlib import Path
+import pwd
 import re
+import stat as stat_module
 import subprocess
 import sys
 import time
@@ -22,6 +27,7 @@ import uuid
 
 GIT = "@git@"
 NODE = "@node@"
+SYSTEMD_RUN = "@systemdRun@"
 DADBOARD_SERVER = "@dadboardServer@"
 ORIGIN_URL = "https://github.com/Baughn/dadboard.git"
 BUNDLE = Path("@bundle@")
@@ -42,6 +48,30 @@ POLL, APPROVAL_TIMEOUT = 15, 60 * 60
 RATE_LIMIT_RETRIES, RATE_LIMIT_MAX_WAIT = 5, 60.0
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 REFUSED = 3
+BUNDLE_MAX = 200 * 1024 * 1024
+# Fixer's code runs before anyone has read it: no privileges, network, secrets or lasting files.
+SANDBOX = [
+    "DynamicUser=yes",
+    "PrivateNetwork=yes",
+    # Its network is empty, so this leaves nothing: above all no Unix sockets (D-Bus).
+    # systemd-run doesn't take "none".
+    "RestrictAddressFamilies=AF_INET",
+    "ProtectSystem=strict",
+    "ProtectHome=yes",
+    "PrivateTmp=yes",
+    "PrivateDevices=yes",
+    "PrivateIPC=yes",
+    "ProtectProc=invisible",
+    "ProtectKernelTunables=yes",
+    "ProtectControlGroups=yes",
+    "RestrictNamespaces=yes",
+    "NoNewPrivileges=yes",
+    "CapabilityBoundingSet=",
+    "InaccessiblePaths=-/var/lib/dadboard",
+    "MemoryMax=1G",
+    "TasksMax=128",
+    "RuntimeMaxSec=300",
+]
 
 
 class Refused(Exception):
@@ -152,13 +182,26 @@ def authed_origin_url():
     return f"https://x-access-token:{pat}@github.com/Baughn/dadboard.git"
 
 
+def copy_bundle():
+    """Fixer owns the outbox: take a plain file from there, never a link or a repository."""
+    try:
+        fd = os.open(BUNDLE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        raise Refused(f"no readable agent bundle ({error.strerror}); run dadboard-publish first")
+    with open(fd, "rb") as source:
+        info = os.fstat(fd)
+        if not stat_module.S_ISREG(info.st_mode) or info.st_size > BUNDLE_MAX:
+            raise Refused("agent bundle is not a plain file of reasonable size")
+        copy = STATE / "agent.bundle"
+        copy.write_bytes(source.read(BUNDLE_MAX))
+    return copy
+
+
 def prepare(repo, commit):
     if not (repo / ".git").exists():
         subprocess.run([GIT, "clone", ORIGIN_URL, str(repo)], check=True, capture_output=True)
     git(repo, "fetch", "--prune", "origin")
-    if not BUNDLE.exists():
-        raise Refused("agent bundle missing; run dadboard-publish first")
-    git(repo, "fetch", str(BUNDLE), "+refs/heads/*:refs/agent/*")
+    git(repo, "fetch", str(copy_bundle()), "+refs/heads/*:refs/agent/*")
     if git(repo, "cat-file", "-e", f"{commit}^{{commit}}", check=False).returncode != 0:
         raise Refused(f"{commit} is not in Fixer's bundle; run dadboard-publish")
     main_ref = git(repo, "rev-parse", "origin/main").stdout.strip()
@@ -177,9 +220,24 @@ def run_web_tests(repo):
     test_file = repo / "web" / "test" / "board.test.mjs"
     if not test_file.exists():
         return
-    res = subprocess.run([NODE, "--test", str(test_file)], capture_output=True, text=True)
+    properties = [arg for p in SANDBOX for arg in ("-p", p)]
+    res = subprocess.run(
+        [SYSTEMD_RUN, "--quiet", "--pipe", "--wait", "--collect", *properties,
+         "--working-directory", str(repo), NODE, "--test", str(test_file)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
     if res.returncode != 0:
         raise Refused(f"web tests failed:\n{(res.stdout + res.stderr)[-1200:]}")
+
+
+def own_database():
+    """Keep SQLite writable by dadboard.service. Fixer controls this folder: never follow a link."""
+    owner = pwd.getpwnam("dadboard")
+    for path in DB_PATH.parent.glob("dadboard.sqlite*"):
+        os.chown(path, owner.pw_uid, owner.pw_gid, follow_symlinks=False)
 
 
 def sync_and_push_ota(repo, out):
@@ -191,9 +249,7 @@ def sync_and_push_ota(repo, out):
     print(res.stdout, file=out, flush=True)
     if res.returncode != 0:
         raise RuntimeError(f"sync-bundle failed: {res.stderr.strip()}")
-    # Keep SQLite writable by dadboard.service
-    for p in DB_PATH.parent.glob("dadboard.sqlite*"):
-        subprocess.run(["chown", "dadboard:dadboard", str(p)], check=False)
+    own_database()
     m = re.search(r"Published updated signed bundle (v\d+) \(seq=(\d+)", res.stdout)
     if m:
         ver, seq = m.group(1), int(m.group(2))
@@ -212,7 +268,8 @@ def sync_and_push_ota(repo, out):
 def ship(commit, out):
     repo = STATE / "dadboard"
     log, stat, diff, changed = prepare(repo, commit)
-    git(repo, "checkout", "--detach", "--force", commit)
+    # core.symlinks=false: root packs web/app, so a link there must not reach other files.
+    git(repo, "-c", "core.symlinks=false", "checkout", "--detach", "--force", commit)
     run_web_tests(repo)
 
     needs_server_deploy = any(p.startswith(("server/", "nixos/")) for p in changed)

@@ -210,6 +210,10 @@
       '';
       punch-vm = import ./tests/punch-vm.nix { inherit pkgs; };
       local-web-access = import ./tests/local-web-access-vm.nix { inherit pkgs; };
+      dadboard-ship-vm = import ./tests/dadboard-ship-vm.nix {
+        inherit dadboard;
+        pkgs = import nixpkgs { inherit system; overlays = [ craneOverlay ]; };
+      };
       minecraft-storage-vm = import ./tests/minecraft-storage-vm.nix { inherit pkgs; };
       minecraft-servers-vm = import ./tests/minecraft-servers-vm.nix { inherit pkgs; };
       minecraft-watch-vm = import ./tests/minecraft-watch-vm.nix { inherit pkgs; };

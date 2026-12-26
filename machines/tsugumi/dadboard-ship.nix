@@ -20,8 +20,8 @@ let
   ship = pkgs.writeScriptBin "dadboard-ship" (
     "#!${pkgs.python3}/bin/python3 -I\n"
     + builtins.replaceStrings
-      [ "@git@" "@node@" "@dadboardServer@" "@bundle@" "@owner@" "@channel@" ]
-      [ "${pkgs.git}/bin/git" "${pkgs.nodejs_24}/bin/node" "${dadboardPkg}/bin/dadboard-server"
+      [ "@git@" "@node@" "@systemdRun@" "@dadboardServer@" "@bundle@" "@owner@" "@channel@" ]
+      [ "${pkgs.git}/bin/git" "${pkgs.nodejs_24}/bin/node" "${pkgs.systemd}/bin/systemd-run" "${dadboardPkg}/bin/dadboard-server"
         "/var/lib/dadboard/outbox/dadboard.bundle"
         roster.humans.baughn.discordId
         "1586385249854558208" ]
@@ -62,6 +62,15 @@ lib.mkIf ready {
         "bundle-key:${config.age.secrets."dadboard-bundle-signing-key.pem".path}"
       ];
       TimeoutStartSec = "75min";
+      # Root, working in folders Fixer controls: whatever a link there points at stays read-only.
+      ProtectSystem = "strict";
+      ReadWritePaths = [ "/var/lib/dadboard" ];
+      ProtectHome = true;
+      PrivateTmp = true;
+      PrivateDevices = true;
+      ProtectKernelTunables = true;
+      ProtectControlGroups = true;
+      NoNewPrivileges = true;
     };
   };
 
