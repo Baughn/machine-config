@@ -11,6 +11,8 @@ import pytest
 from agent_bridge.discord_io import DiscordChat, mentioned_users
 from agent_bridge.render import ChatError, Outgoing
 
+from conftest import ALICE, GUESTS, OWNER, make_config
+
 
 def test_a_bots_managed_role_counts_as_mentioning_the_bot() -> None:
     user = SimpleNamespace(id=1)
@@ -42,6 +44,7 @@ def chat(channels: dict[int, Any], fetched: dict[int, Any] | None = None) -> Dis
     made.channel = SimpleNamespace(id=CHANNEL_ID)
     made.where = {}
     made.owners = {}
+    made.guests = {70: SimpleNamespace(channel_id="70", name="Family")}
     made.client = SimpleNamespace(get_channel=channels.get, fetch_channel=fetch_channel)
     return made
 
@@ -88,3 +91,65 @@ def test_aiohttp_resolves_with_getaddrinfo() -> None:
             await connector.close()
 
     assert isinstance(asyncio.run(resolver()), aiohttp.ThreadedResolver)
+
+
+# --- another server ------------------------------------------------------------
+
+def test_another_servers_channel_is_a_place_of_its_own() -> None:
+    family, inside = SimpleNamespace(id=70), thread(71, parent=70)
+    c = chat({70: family, 71: inside})
+    run = asyncio.run
+    assert run(c.destination(Outgoing("x", thread="70"))) is family
+    assert run(c.destination(Outgoing("x", thread="71"))) is inside
+    assert run(c.destination(Outgoing("x", thread="70", new_thread="T"))) is family
+    c.where[99] = 70
+    assert run(c.destination(Outgoing("x", reply_to="99"))) is family
+    with pytest.raises(ChatError):
+        run(c.destination(Outgoing("x", reply_to="99", thread="main")))
+
+
+def test_roles_count_only_on_their_own_server() -> None:
+    config = make_config(guests=GUESTS)
+    c = DiscordChat(config)
+
+    def member(user_id: str, guild: int, *roles: int) -> Any:
+        return SimpleNamespace(id=int(user_id), name="x", display_name="x", bot=False,
+                               guild=SimpleNamespace(id=guild), roles=[SimpleNamespace(id=r) for r in roles])
+
+    assert c.author(member(OWNER, 7, 8), None).role == "owner"
+    assert c.author(member(OWNER, 70, 80), None).role == "owner"
+    assert c.author(member(OWNER, 70, 8), None).role is None  # our admin role, on their server
+    assert c.author(member(OWNER, 7, 80), None).role is None
+    assert c.author(member(ALICE, 70, 80), None).role == "admin"
+    assert c.author(member(ALICE, 70), None).role is None
+
+
+def test_messages_from_another_server_are_marked() -> None:
+    config = make_config(guests=GUESTS)
+    c = DiscordChat(config)
+    c.ready = True
+    got: list[Any] = []
+
+    async def take(message: Any) -> None:
+        got.append(message)
+
+    c.bridge = SimpleNamespace(on_message=take)  # type: ignore[assignment]
+
+    def write(channel: Any, guild: int, role: int) -> None:
+        server = SimpleNamespace(id=guild)
+        user = SimpleNamespace(id=int(OWNER), name="x", display_name="x", bot=False, guild=server,
+                               roles=[SimpleNamespace(id=role)])
+        asyncio.run(c.on_message(SimpleNamespace(
+            id=len(got) + 1, guild=server, channel=channel, author=user, webhook_id=None, reference=None,
+            content="hi", mentions=[], role_mentions=[], attachments=[])))
+
+    write(SimpleNamespace(id=70, name="fixer"), 70, 80)
+    write(thread(71, parent=70), 70, 80)
+    write(SimpleNamespace(id=72, name="elsewhere"), 70, 80)
+    write(SimpleNamespace(id=CHANNEL_ID, name="main"), 7, 8)
+    write(SimpleNamespace(id=5, name="stranger"), 6, 8)
+    assert [(m.channel_id, m.thread_id, m.guest, m.author.role) for m in got] == [
+        ("50", "70", "70", "owner"), ("50", "71", "70", "owner"),
+        ("72", None, None, "owner"),  # not our channel: the bridge drops it
+        ("50", None, None, "owner")]
+    assert got[0].thread_name == "fixer, on Family"

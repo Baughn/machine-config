@@ -5,6 +5,7 @@
 let
   agent = import ./agent-user.nix;
   repo = "${agent.workdir}/nixos";
+  family = import ../../lib/agent-roster-family.nix;
   # The agent board's token (machines/tsugumi/agent-board-saya.nix); no board until it exists.
   boardToken = ../../secrets/agent-board-saya-token.age;
   hasBoard = builtins.pathExists boardToken;
@@ -67,6 +68,8 @@ in
     instances.saya = {
       inherit (agent) user workdir;
       channel = "main";
+      # Fixer's server: Baughn wants it reachable there too (msg 1586401078633562153).
+      guests = [ { name = "Svein's family server"; inherit (family) channelId roster; } ];
       tokenFile = config.age.secrets.agent-saya-discord.path;
       promptFile = ./agents/saya.md;
       board = lib.mkIf hasBoard {

@@ -9,6 +9,7 @@
 #   secrets/dadboard-ship-webhook.age
 let
   roster = import ../../lib/agent-roster.nix;
+  family = import ../../lib/agent-roster-family.nix;
   dadboardPkg = pkgs.callPackage "${dadboard}/server" { };
   discordToken = ../../secrets/agent-dadboard-discord.age;
   ghPat = ../../secrets/agent-dadboard-gh-pat.age;
@@ -24,7 +25,7 @@ let
       [ "${pkgs.git}/bin/git" "${pkgs.nodejs_24}/bin/node" "${pkgs.systemd}/bin/systemd-run" "${dadboardPkg}/bin/dadboard-server"
         "/var/lib/dadboard/outbox/dadboard.bundle"
         roster.humans.baughn.discordId
-        "1586385249854558208" ]
+        family.channelId ]
       (builtins.readFile ./dadboard-ship.py)
   );
 in

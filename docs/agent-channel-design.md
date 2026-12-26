@@ -51,7 +51,9 @@ admins' suggestions end up being copied into Claude Code by hand.
 
 - Replacing Claude Code's agent loop. The Agent SDK drives the same `claude`
   binary; the bridge only adds Discord, policy and visibility around it.
-- Multi-guild or multi-channel routing. One guild, one channel (and its threads).
+- General multi-guild or multi-channel routing. One guild, one channel (and its threads). The
+  exception is `guests` (2026-12-26): Saya can also be addressed in Fixer's channel on another
+  server. The bridge treats that channel as a thread, and turns never mix servers.
 - Defending against a hostile admin. The Discord server is small and
   whitelisted. The design limits accidents and prompt injection, not insiders.
 - Protecting the Claude token from the `minecraft` account (see Auth).

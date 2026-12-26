@@ -215,6 +215,11 @@ class Bridge:
         self.replied: set[str] = set()  # messages the current turn's posts replied to
         # The Discord thread the current turn started in: posts default to it.
         self.turn_thread: str | None = None
+        # The other server's channel it started in (config.guests), if any. Turns never mix servers.
+        self.turn_guest: str | None = None
+        self.turn_confined = False  # not started by the owner there: it may post only there
+        self.guest_streaks: dict[str, Streak] = {}
+        self.guest_threads: dict[str, str] = {}  # thread there -> the server's channel, as far as seen
         self.announced: set[str] = set()  # triggers already told to the agent mid-turn
         self.turn_trigger: str | None = None  # the message the current turn answers
         self.unattended = False  # the current turn is an unattended trigger's: refuse approvals
@@ -464,8 +469,9 @@ class Bridge:
 
     def schedule_entry(self, schedule: Schedule) -> Entry:
         me = self.config.me
-        message = Incoming(schedule.id, self.config.channel_id, None,
-                           Author(me.discord_id, me.shown, Kind.SELF, "agent"), schedule.note)
+        message = Incoming(schedule.id, self.config.channel_id, schedule.guest,
+                           Author(me.discord_id, me.shown, Kind.SELF, "agent"), schedule.note,
+                           guest=schedule.guest)
         repeat = (f", repeating every {schedule.every / 60:g} min (cancel it with the schedules tool "
                   "when it has served its purpose)" if schedule.every is not None else "")
         line = (f"[schedule {schedule.id}] your own follow-up, set {stamp(schedule.created)}{repeat}, "
@@ -659,16 +665,19 @@ class Bridge:
     async def on_message(self, message: Incoming) -> None:
         if message.channel_id != self.config.channel_id:
             return
+        if message.guest is not None and message.thread_id is not None:
+            self.guest_threads[message.thread_id] = message.guest
         command = parse_command(message.content)
-        if command is not None:
+        if command is not None and message.guest is None:
             if may_approve(self.config, message.author) and command_applies(self.config, command):
                 await self.command(command, message)
             return
         if message.author.kind is Kind.AGENT and is_status(message.content):
             return  # another bridge's status message: it replies to its trigger, but is noise
-        decision = route(self.config, message, bot_streak=self.streak.count,
+        streak = self.streak if message.guest is None else self.guest_streaks.setdefault(message.guest, Streak())
+        decision = route(self.config, message, bot_streak=streak.count,
                          paused=self.paused or self.breaker.tripped is not None)
-        self.streak.observe(message.author.kind, mentioned(self.config, message))
+        streak.observe(message.author.kind, mentioned(self.config, message))
         waiter = self.waiters.get(message.reply_to_id or "")
         if (waiter is not None and message.author.id == waiter.agent_id
                 and not is_status(message.content) and not waiter.future.done()):
@@ -688,13 +697,15 @@ class Bridge:
                 await self.chat.react(message.id, RECEIVED if trigger else HELD)
             except Exception:
                 log.exception("could not acknowledge message %s", message.id)
+        if message.guest is not None and not trigger:
+            return
         # Agents' context posts are skipped: every bridge sees them, and plans
         # and logs would pile up in each inbox. A request addressed to us is kept.
         wanted = message.author.kind is Kind.HUMAN or (message.author.kind is Kind.AGENT and trigger)
         paths = await self.fetch_attachments(message) if wanted else []
         self.buffer.append(Entry(message, trigger, context_line(message, trigger, paths)))
         self.trim()
-        if trigger and message.author.kind is Kind.AGENT:
+        if trigger and message.author.kind is Kind.AGENT and message.guest == self.turn_guest:
             # We can't answer while we wait, and the asker may (through others) be waiting
             # for us: stop waiting, so no cycle of agents can deadlock.
             for waiter in self.waiters.values():
@@ -713,13 +724,25 @@ class Bridge:
             self.omitted += excess
 
     def take(self) -> tuple[list[Entry], list[str]]:
-        """Empty the buffer: its entries, and the lines the agent sees for them."""
-        entries, omitted = self.buffer, self.omitted
-        self.buffer, self.omitted = [], 0
+        """Empty the buffer of the turn's server: its entries, and the lines the agent sees
+        for them. The other servers' wait for turns of their own."""
+        entries = [e for e in self.buffer if self.here(e)]
+        self.buffer = [e for e in self.buffer if not self.here(e)]
+        omitted = 0
+        if self.turn_guest is None:
+            omitted, self.omitted = self.omitted, 0
         lines = [e.line for e in entries]
         if omitted:
             lines.insert(0, f"({omitted} earlier context messages omitted; the history tool has them)")
         return entries, lines
+
+    def confine(self, entries: list[Entry]) -> None:
+        """Another server's turn that acts on anyone but the owner may post only there."""
+        if self.turn_guest is not None and any(e.trigger and e.message.author.role != "owner" for e in entries):
+            self.turn_confined = True
+
+    def here(self, entry: Entry) -> bool:
+        return entry.message.guest == self.turn_guest
 
     async def fetch_attachments(self, message: Incoming) -> list[str]:
         paths = []
@@ -773,12 +796,12 @@ class Bridge:
         if self.status is None or message_id != self.status_id:
             return "That turn is already over."
         note = (note or "").strip() or None
-        thread = self.turn_thread
+        thread, guest = self.turn_thread, self.turn_guest
         await self.stop(f"stopped by {reactor.name}")
         if note is None:
             return "Stopped."
         text = f"{reactor.name} stopped your previous turn and says: {note}"
-        message = Incoming(message_id, self.config.channel_id, thread, reactor, text)
+        message = Incoming(message_id, self.config.channel_id, thread, reactor, text, guest=guest)
         self.buffer.append(Entry(message, True, context_line(message, True, [])))
         self.wake.set()
         return "Stopped; your note starts its next turn."
@@ -819,7 +842,7 @@ class Bridge:
                 await self.say(f"🔄 {self.config.id}: new session, started by {who}.", message.id)
             case "status":
                 if command.argument == "schedules":
-                    body = self.schedules.listing(self.clock())
+                    body = self.schedules.public(self.clock())
                     await self.chat.send(Outgoing(
                         f"⏰ {self.config.id}: {len(self.schedules.items)} schedules (now {stamp(self.clock())})",
                         (File("schedules.txt", body.encode()),), message.id))
@@ -996,6 +1019,9 @@ class Bridge:
         last = [e for e in entries if e.trigger][-1]
         self.topic = None if last.scheduled else last.message.thread_name
         self.topic_since = self.clock()
+        if self.turn_guest is not None:
+            self.topic = None  # the presence shows on every server
+            return
         humans = [e.message for e in entries if e.trigger and e.message.author.kind is Kind.HUMAN]
         if humans:
             self.topic_task = asyncio.create_task(self.find_topic(humans[-1], status))
@@ -1028,7 +1054,8 @@ class Bridge:
             if not self.breaker.turn(now):
                 await self.trip()
                 return
-            omitted = self.omitted
+            self.turn_guest = next(e for e in self.buffer if e.trigger).message.guest
+            omitted = self.omitted if self.turn_guest is None else 0
             entries, lines = self.take()
             last = [e for e in entries if e.trigger][-1]
             trigger = last.message
@@ -1037,6 +1064,8 @@ class Bridge:
             self.taken(entries)
             self.owner_turn = any(e.trigger and not e.scheduled and e.message.author.kind is Kind.HUMAN
                                   and e.message.author.role == "owner" for e in entries)
+            self.turn_confined = False
+            self.confine(entries)
             # Only when every trigger in the batch is unattended: a message from someone makes
             # it an ordinary turn.
             self.unattended = all(e.source in self.config.unattended_sources
@@ -1048,7 +1077,7 @@ class Bridge:
             self.status, self.stopping = status, False
             try:
                 reply_to = None if last.scheduled else trigger.id
-                self.turn_thread = None if last.scheduled else trigger.thread_id
+                self.turn_thread = None if last.scheduled and trigger.guest is None else trigger.thread_id
                 self.turn_trigger = None if last.scheduled else trigger.id
                 thread_name = trigger.thread_name
                 opened = await self.open_turn_thread(entries, now)
@@ -1058,6 +1087,14 @@ class Bridge:
                 try:
                     self.status_id = await self.chat.send(replace(self.status_where, content=status.render(now)))
                 except ChatError as error:
+                    if self.turn_guest is not None:
+                        # Never carry another server's request over here: drop it.
+                        log.error("can't post in %s on another server (%s); dropping its request",
+                                  self.turn_thread, error)
+                        self.status = self.turn_guest = self.turn_thread = self.turn_trigger = None
+                        self.turn_confined = self.unattended = self.owner_turn = False
+                        self.consumed(entries)
+                        return
                     # E.g. the thread was deleted: work on, visibly, from the main channel.
                     log.warning("status message in thread %s: %s", self.turn_thread, error)
                     self.turn_thread = None
@@ -1066,6 +1103,7 @@ class Bridge:
                 self.status_since = now
             except Exception:
                 self.status, self.buffer = None, entries + self.buffer
+                self.turn_guest, self.turn_confined = None, False
                 self.omitted += omitted
                 raise
             self.write_turn_file(now, requester, resumed=trigger.id.startswith("resume-"))
@@ -1118,10 +1156,12 @@ class Bridge:
             else:
                 final = "done" if status.posts else "silent"
             self.turns += 1
-            self.turn_thread = self.turn_trigger = None
-            self.unattended = self.owner_turn = False
+            guest = self.turn_guest
+            self.turn_thread = self.turn_trigger = self.turn_guest = None
+            self.unattended = self.owner_turn = self.turn_confined = False
             self.announced.clear()
-            self.last_log = status.log
+            # Anyone here may ask for the last log (!status <id> log).
+            self.last_log = status.log if guest is None else ["(the last turn was on another server)"]
             self.write_turn_log(status, final, result)
             self.turn_file.unlink(missing_ok=True)
             self.status = None
@@ -1441,7 +1481,8 @@ class Bridge:
     def news(self) -> str | None:
         """Messages addressed to the agent that arrived during the turn, each told once:
         the unread count only shows in the bridge's own tool results."""
-        fresh = [e for e in self.buffer if e.trigger and not e.scheduled and e.message.id not in self.announced]
+        fresh = [e for e in self.buffer if e.trigger and not e.scheduled and self.here(e)
+                 and e.message.id not in self.announced]
         if not fresh:
             return None
         self.announced.update(e.message.id for e in fresh)
@@ -1532,7 +1573,8 @@ class Bridge:
         return result
 
     def unread(self) -> str:
-        return f"\nunread: {len(self.buffer) + self.omitted}"
+        omitted = self.omitted if self.turn_guest is None else 0
+        return f"\nunread: {sum(map(self.here, self.buffer)) + omitted}"
 
     def refuse_during_handoff(self) -> None:
         if self.handoff:
@@ -1545,8 +1587,11 @@ class Bridge:
         "@baughn" in a question should ping him; nero too). Whether a mention starts an agent's
         turn is up to its own triggers (Baughn, msg 1566145707025629275: least surprise)."""
         names: dict[str, str] = {human.name.lower(): human.discord_id for human in self.config.roster.humans}
-        for agent in self.config.roster.agents:
-            if agent.name != self.config.id:
+        agents = [*self.config.roster.agents, *(a for g in self.config.guests for a in g.roster.agents)]
+        for guest in self.config.guests:
+            names.update({h.name.lower(): h.discord_id for h in guest.roster.humans})
+        for agent in agents:
+            if agent.discord_id != self.config.me.discord_id:
                 names[agent.name.lower()] = agent.discord_id
                 if agent.display_name:
                     names[agent.display_name.lower()] = agent.discord_id
@@ -1578,7 +1623,16 @@ class Bridge:
         return message_id
 
     def placed(self, outgoing: Outgoing) -> Outgoing:
-        """With no thread or reply_to given, a post goes to the thread the turn started in."""
+        """With no thread or reply_to given, a post goes to the thread the turn started in.
+        A confined turn's posts all stay on its server."""
+        if self.turn_guest is not None and outgoing.new_thread is not None:
+            return replace(outgoing, thread=self.turn_guest)
+        if self.turn_confined and outgoing.thread is None:
+            return replace(outgoing, thread=self.turn_thread)
+        if (self.turn_confined and outgoing.thread not in (self.turn_thread, self.turn_guest)
+                and self.guest_threads.get(outgoing.thread or "") != self.turn_guest):
+            raise ToolError(f"This turn started on another server, and not by the owner, so it can post only "
+                            f"there: drop `thread`.{self.unread()}")
         if outgoing.thread is None and outgoing.new_thread is None and outgoing.reply_to is None:
             return replace(outgoing, thread=self.turn_thread)
         return outgoing
@@ -1596,6 +1650,8 @@ class Bridge:
         self.refuse_during_handoff()
         outgoing = self.placed(self.render(args))
         message_id = await self.send_post(outgoing)
+        if self.turn_guest is not None and outgoing.new_thread is not None:
+            self.guest_threads[message_id] = self.turn_guest
         self.note(f"posted {args.get('kind')}: {args.get('headline')}")
         nudge = report_nudge(await self.open_todos() or []) if args.get("kind") == "report" else ""
         return f"{self.where(outgoing, message_id)}{nudge}{self.unread()}"
@@ -1663,6 +1719,8 @@ class Bridge:
         thread = str(args.get("thread") or "").strip() or None
         if thread is not None and not thread.isdigit():
             raise ToolError("thread must be a thread id")
+        if thread is None:
+            thread = self.turn_guest
         try:
             messages = await self.chat.history(limit, thread)
         except ChatError as error:
@@ -1776,7 +1834,8 @@ class Bridge:
             self.status.last = f"waiting for Baughn's approval of {commit[:12]}"
         # A deploy may restart this bridge before the unit finishes; start() picks it up.
         started = self.clock()
-        self.save_ship({"bookmark": bookmark, "commit": commit, "started": started})
+        self.save_ship({"bookmark": bookmark, "commit": commit, "started": started,
+                        "guest": self.turn_guest})
         # Not in a finally: a bridge shutting down cancels this call, and the file must outlive it.
         outcome = await self.wait_ship(commit, started, lambda: self.stopping)
         self.ship_file.unlink(missing_ok=True)
@@ -1822,7 +1881,8 @@ class Bridge:
     def write_turn_file(self, started: float, requester: str, *, resumed: bool) -> None:
         temporary = self.turn_file.with_suffix(".tmp")
         temporary.write_text(json.dumps({"started": started, "requester": requester,
-                                         "thread": self.turn_thread, "resumed": resumed}))
+                                         "thread": self.turn_thread, "resumed": resumed,
+                                         "guest": self.turn_guest}))
         temporary.replace(self.turn_file)
 
     async def resume_turn(self) -> None:
@@ -1833,6 +1893,9 @@ class Bridge:
             saved = json.loads(self.turn_file.read_text())
             started, requester = float(saved["started"]), str(saved["requester"])
             thread, resumed = saved.get("thread"), bool(saved.get("resumed"))
+            guest = saved.get("guest")
+            if guest is not None and guest not in {g.channel_id for g in self.config.guests}:
+                return
         except (OSError, ValueError, KeyError, TypeError):
             return
         finally:
@@ -1850,8 +1913,8 @@ class Bridge:
                 f"with it.{where} Check what was done (files, units, posts) and finish the work, or say "
                 "plainly what is left.")
         me = self.config.me
-        message = Incoming(f"resume-{int(started)}", self.config.channel_id, None,
-                           Author(me.discord_id, me.shown, Kind.SELF, "agent"), note)
+        message = Incoming(f"resume-{int(started)}", self.config.channel_id, thread if guest else None,
+                           Author(me.discord_id, me.shown, Kind.SELF, "agent"), note, guest=guest)
         line = f"[restart] may ask you to act: {note}"
         self.buffer.append(Entry(message, True, line, scheduled=True, origin="its interrupted turn"))
         self.wake.set()
@@ -1881,8 +1944,9 @@ class Bridge:
             me = self.config.me
             note = (f"Your ship of {bookmark} ({commit[:12]}) finished after the bridge restarted, "
                     f"so the ship tool call was cut off. Outcome:\n{outcome}")
-            message = Incoming(f"ship-{commit[:12]}", self.config.channel_id, None,
-                               Author(me.discord_id, me.shown, Kind.SELF, "agent"), note)
+            guest = saved.get("guest")
+            message = Incoming(f"ship-{commit[:12]}", self.config.channel_id, guest,
+                               Author(me.discord_id, me.shown, Kind.SELF, "agent"), note, guest=guest)
             line = f"[ship {commit[:12]}] may ask you to act: {note}"
             self.buffer.append(Entry(message, True, line, scheduled=True, origin=f"its ship of {commit[:12]}"))
             self.wake.set()
@@ -1896,7 +1960,7 @@ class Bridge:
         if args.get("thread") is not None and args.get("note"):
             args = {**args, "note": f"(board thread #{args['thread']}) {args['note']}"}
         try:
-            schedule = self.schedules.add(args, now)
+            schedule = self.schedules.add(args, now, self.turn_guest)
         except ScheduleError as error:
             raise ToolError(f"{error}{self.unread()}") from error
         self.note(f"schedule {schedule.describe(now)}")
@@ -1919,6 +1983,7 @@ class Bridge:
     async def tool_inbox(self, args: dict[str, Any]) -> str:
         self.refuse_during_handoff()
         entries, lines = self.take()
+        self.confine(entries)
         self.taken(entries)
         self.consumed(entries)
         return ("\n".join(lines) if lines else "(no new messages)") + self.unread()

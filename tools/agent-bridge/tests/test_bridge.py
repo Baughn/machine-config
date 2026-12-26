@@ -15,12 +15,13 @@ from agent_bridge.approval import STOP, Verdict
 from agent_bridge import bridge as bridge_module
 from agent_bridge.bridge import Bridge
 from agent_bridge.config import DEFAULT_MODEL, ConfigError, parse
+from agent_bridge.prompt import system_prompt
 from agent_bridge.policy import Attachment, Incoming, Route, classify, may_approve, route
 from agent_bridge.render import ChatError, Outgoing
 from agent_bridge.session import Permission, ToolError, TurnResult
 
-from conftest import (ALICE, CAROL, CHANNEL, LAB, ME, OWNER, FakeChat, FakeSession, Harness, config_data,
-                      message, silent)
+from conftest import (ALICE, CAROL, CHANNEL, FIXER, GUEST, GUESTS, LAB, ME, OWNER, FakeChat, FakeSession, Harness,
+                      config_data, make_config, message, silent)
 
 
 async def run_turn(h: Harness) -> None:
@@ -1758,3 +1759,140 @@ def test_unknown_tool_arguments_are_refused() -> None:
         check_arguments({"kind": "report", "headline": "h", "content": "body"}, known)
     with pytest.raises(ToolError, match="unknown arguments question, text"):
         check_arguments({"headline": "h", "text": "x", "question": "y"}, known)
+
+
+# --- another server --------------------------------------------------------------
+
+@pytest.fixture
+def guest(tmp_path: Path) -> Harness:
+    return Harness(tmp_path, guests=GUESTS, triggers=["owner", "agent"], approvers=["owner"])
+
+
+async def test_a_turn_for_another_server_stays_there(guest: Harness) -> None:
+    errors: list[str] = []
+
+    async def script(session: FakeSession, prompt: str) -> TurnResult:
+        bridge = session.bridge
+        await bridge.tool_post({"kind": "report", "headline": "Here"})
+        await bridge.tool_post({"kind": "report", "headline": "Stream", "thread": "new: Firewall"})
+        await bridge.tool_post({"kind": "report", "headline": "Reply", "reply_to": "777"})
+        await bridge.tool_history({})
+        for thread in ("main", THREAD):
+            with pytest.raises(ToolError, match="only"):
+                await bridge.tool_post({"kind": "report", "headline": "Leak", "thread": thread})
+            errors.append(thread)
+        return TurnResult("session-1")
+
+    guest.session.script = script
+    await guest.say(FIXER, "@me open a port", mention=True, guest=GUEST)
+    await run_turn(guest)
+    assert errors == ["main", THREAD]
+    assert {m.thread for m in guest.chat.sent.values()} == {GUEST}  # the status message too
+    assert guest.chat.histories[-1] == GUEST
+    assert guest.session.topics == []
+    assert guest.bridge.turn_guest is None and not guest.bridge.turn_confined
+
+
+async def test_the_owner_may_carry_things_over(guest: Harness) -> None:
+    async def script(session: FakeSession, prompt: str) -> TurnResult:
+        await session.bridge.tool_post({"kind": "report", "headline": "Over", "thread": "main"})
+        return TurnResult("session-1")
+
+    guest.session.script = script
+    await guest.say(OWNER, "@me tell the others", mention=True, guest=GUEST)
+    await run_turn(guest)
+    assert [m.thread for m in guest.chat.sent.values()] == [GUEST, "main"]
+
+
+async def test_servers_never_share_a_turn(guest: Harness) -> None:
+    seen: list[str] = []
+
+    async def script(session: FakeSession, prompt: str) -> TurnResult:
+        if len(guest.session.prompts) == 1:
+            await guest.say(FIXER, "@me late family news", mention=True, guest=GUEST)
+            seen.append(str(await session.bridge.tool_finished("Bash", False)))
+            seen.append(await session.bridge.tool_inbox({}))
+        return TurnResult("session-1")
+
+    guest.session.script = script
+    await guest.say(OWNER, "@me main work", mention=True)
+    await guest.say(FIXER, "@me family work", mention=True, guest=GUEST)
+    await guest.say(FIXER, "chatting about Dad", guest=GUEST)
+    await guest.say(ALICE, "main chatter")
+    await run_turn(guest)
+    await run_turn(guest)
+    first, second = guest.session.prompts
+    assert "main work" in first and "main chatter" in first and "family" not in first
+    assert "family work" in second and "late family news" in second and "main" not in second.split("Messages marked")[0]
+    assert "chatting about Dad" not in first + second
+    assert seen[0] == "None" and "(no new messages)" in seen[1] and "unread: 0" in seen[1]
+
+
+async def test_a_broken_other_server_never_falls_back_to_this_one(guest: Harness) -> None:
+    guest.chat.refuse = "no access"
+    await guest.say(FIXER, "@me family work", mention=True, guest=GUEST)
+    await run_turn(guest)
+    assert guest.session.prompts == [] and guest.chat.sent == {} and guest.bridge.buffer == []
+    guest.chat.refuse = None
+    await guest.say(OWNER, "@me main work", mention=True)
+    await run_turn(guest)
+    assert len(guest.session.prompts) == 1
+
+
+async def test_a_cut_off_turn_resumes_on_its_server(guest: Harness) -> None:
+    guest.bridge.turn_guest = guest.bridge.turn_thread = GUEST
+    guest.bridge.write_turn_file(guest.clock(), "Fixer", resumed=False)
+    guest.bridge.turn_guest = guest.bridge.turn_thread = None
+    await guest.bridge.resume_turn()
+    await run_turn(guest)
+    assert {m.thread for m in guest.chat.sent.values()} == {GUEST}
+
+
+def test_guests_are_checked_and_described() -> None:
+    config = make_config(guests=GUESTS)
+    assert "**Family**, channel 70" in system_prompt(config)
+    assert "Other Discord servers" not in system_prompt(make_config())
+    other_owner = {**GUESTS[0]["roster"], "humans": {"x": {"discord_id": "9", "role": "owner"}}}
+    for bad in ([{**GUESTS[0], "roster": other_owner}],
+                [{**GUESTS[0], "channel_id": CHANNEL}], GUESTS * 2):
+        with pytest.raises(ConfigError):
+            make_config(guests=bad)
+
+
+async def test_follow_ups_of_another_server_stay_there(guest: Harness) -> None:
+    async def script(session: FakeSession, prompt: str) -> TurnResult:
+        if len(guest.session.prompts) == 1:
+            await session.bridge.tool_schedule({"in_minutes": 5, "note": "family check"})
+            posted = await session.bridge.tool_post({"kind": "report", "headline": "S", "thread": "new: Port"})
+            made = posted.split("thread ")[-1].split()[0]
+            await session.bridge.tool_post({"kind": "report", "headline": "More", "thread": made})
+        else:
+            with pytest.raises(ToolError):
+                await session.bridge.tool_post({"kind": "report", "headline": "Leak", "thread": "main"})
+        return TurnResult("session-1")
+
+    guest.session.script = script
+    await guest.say(FIXER, "@me look later", mention=True, guest=GUEST)
+    await run_turn(guest)
+    assert "family check" not in guest.bridge.schedules.public(guest.clock())
+    assert "another server" in guest.bridge.last_log[0]
+    guest.clock.now += 600
+    guest.bridge.fire_schedules()
+    await run_turn(guest)
+    assert "family check" in guest.session.prompts[1]
+    threads = [m.thread for m in guest.chat.sent.values()]
+    assert "main" not in threads and None not in threads
+
+
+async def test_reading_the_inbox_can_confine_a_turn(guest: Harness) -> None:
+    async def script(session: FakeSession, prompt: str) -> TurnResult:
+        assert not session.bridge.turn_confined
+        await guest.say(FIXER, "@me and this", mention=True, guest=GUEST)
+        assert "and this" in await session.bridge.tool_inbox({})
+        assert session.bridge.turn_confined
+        return TurnResult("session-1")
+
+    guest.session.script = script
+    await guest.say(OWNER, "@me hello", mention=True, guest=GUEST)
+    await run_turn(guest)
+    assert len(guest.session.prompts) == 1

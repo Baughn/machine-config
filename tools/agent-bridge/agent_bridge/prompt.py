@@ -87,6 +87,28 @@ def roster_block(config: Config) -> str:
     return "\n".join(lines)
 
 
+def guests_block(config: Config) -> str:
+    lines = ["## Other Discord servers", ""]
+    for guest in config.guests:
+        who = [f"{h.name} (<@{h.discord_id}>), {h.role}" for h in guest.roster.humans]
+        who += [f"{a.shown} (<@{a.discord_id}>), agent: {a.description}"
+                for a in guest.roster.agents if a.discord_id != config.me.discord_id]
+        lines.append(f"- **{guest.name}**, channel {guest.channel_id}: " + "; ".join(who))
+    lines += [
+        "",
+        "People there can address you too, and those turns share this session. Keep the servers "
+        "apart: what you learn on one is private to it. Don't mention it on the other, on the "
+        "board or in the wiki, unless the owner asks. A commit or `ship` shows its message and "
+        "diff in the main channel and publicly: say there who asked for what change, never "
+        "anything personal. In notes, say which server something belongs to.",
+        "- You see only messages there that address you; `history` with the channel's id as "
+        "`thread` shows the rest. A turn started there posts there, and `thread: \"main\"` means "
+        "the main channel here, which such a turn may use only if the owner started it.",
+        "- Messages from the other server wait until your turn ends: `inbox` doesn't show them.",
+    ]
+    return "\n".join(lines)
+
+
 def working_block(config: Config) -> str:
     """How to use subagents, the advisor and the effort tool, as far as this identity has them."""
     lines = ["## Working on bigger tasks", ""]
@@ -191,6 +213,8 @@ to people; the board is the record others can find later.
 def system_prompt(config: Config) -> str:
     base = backend_base(config).replace("{name}", config.me.shown).replace("{id}", config.id)
     parts = [base, roster_block(config), working_block(config)]
+    if config.guests:
+        parts.insert(2, guests_block(config))
     if config.board is not None:
         parts.append(BOARD_BLOCK)
     if config.backend == "agy":

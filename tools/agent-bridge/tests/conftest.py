@@ -20,6 +20,12 @@ CHANNEL = "50"
 OWNER, ALICE, CAROL, MALLORY = "1", "2", "3", "4"
 ME, LAB = "100", "101"
 WATCHDOG = "900"
+FIXER = "300"
+GUEST = "70"  # the channel on another server
+GUESTS = [{"channel_id": GUEST, "name": "Family", "roster": {
+    "guild_id": "70", "admin_role_id": "80",
+    "humans": {"baughn": {"discord_id": OWNER, "role": "owner"}},
+    "agents": {"dadboard": {"discord_id": FIXER, "display_name": "Fixer", "description": "family"}}}}]
 
 
 def config_data(**overrides: Any) -> dict[str, Any]:
@@ -52,7 +58,7 @@ def make_config(tmp: Path | None = None, **overrides: Any) -> Config:
 
 
 def author(config: Config, who: str, *, admin: bool = True) -> Author:
-    names = {OWNER: "baughn", ALICE: "alice", CAROL: "carol", MALLORY: "mallory", ME: "me", LAB: "lab"}
+    names = {OWNER: "baughn", ALICE: "alice", CAROL: "carol", MALLORY: "mallory", ME: "me", LAB: "lab", FIXER: "Fixer"}
     if who == "watchdog":
         return classify(config, "55", "minecraft-watch", is_bot=True, webhook_id=WATCHDOG, is_admin=False)
     if who == "stranger-bot":
@@ -67,10 +73,16 @@ def message(config: Config, who: str, content: str = "hi", *, mention: bool = Fa
             admin: bool = True, channel: str = CHANNEL, reply_to_author: str | None = None,
             role_mentions: frozenset[str] = frozenset(),
             attachments: tuple[Attachment, ...] = (), thread: str | None = None,
-            thread_name: str | None = None) -> Incoming:
+            thread_name: str | None = None, guest: str | None = None) -> Incoming:
+    if guest is not None:
+        thread = thread or guest
+        roster = config.guests[0].roster
+        by = classify(config, who, "x", is_bot=who == FIXER, webhook_id=None, is_admin=admin, roster=roster)
+    else:
+        by = author(config, who, admin=admin)
     return Incoming(
         id=str(next(counter)), channel_id=channel, thread_id=thread,
-        author=author(config, who, admin=admin), content=content,
+        author=by, content=content, guest=guest,
         mentions=frozenset({ME}) if mention else frozenset(),
         role_mentions=role_mentions, reply_to_author=reply_to_author, attachments=attachments,
         thread_name=thread_name)

@@ -58,6 +58,21 @@ let
         default = null;
         description = "Optional per-instance roster table (guild_id, admin_role_id, humans, agents) for isolated private guilds.";
       };
+      guests = lib.mkOption {
+        type = lib.types.listOf (lib.types.submodule {
+          options = {
+            name = lib.mkOption { type = lib.types.str; description = "What the agent calls that server."; };
+            channelId = lib.mkOption { type = lib.types.str; };
+            roster = lib.mkOption { type = lib.types.attrsOf lib.types.anything; description = "Like customRoster."; };
+          };
+        });
+        default = [ ];
+        description = ''
+          Channels on other Discord servers where this identity can be addressed too, in the same
+          session. Roles count only on their own server, only messages addressed to the agent are
+          seen, and a turn that someone other than the owner starts there can post only there.
+        '';
+      };
       tokenFile = lib.mkOption { type = lib.types.str; description = "The bot's Discord token (read by root via LoadCredential)."; };
       backend = lib.mkOption {
         type = lib.types.enum [ "claude" "agy" ];
@@ -383,6 +398,7 @@ let
     rcon_ask = i.rcon.ask;
     skills = lib.attrNames (skillsOf i);
     ask_agents = i.askAgents;
+    guests = map (g: { inherit (g) name roster; channel_id = g.channelId; }) i.guests;
     read_channels = i.readChannels;
     irc = if i.irc == null then null else {
       inherit (i.irc) host port channel nick;

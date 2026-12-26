@@ -16,7 +16,7 @@ import discord
 
 from .approval import Verdict
 from .channels import Channel, Line
-from .config import Config
+from .config import Config, Roster
 from .policy import Attachment, Author, Incoming, classify
 from .render import MAIN, ChatError, Outgoing
 
@@ -62,6 +62,10 @@ class DiscordChat:
         self.client = discord.Client(intents=intents)
         self.bridge: Bridge | None = None
         self.channel: Any = None
+        # Guild id -> its roster; the other servers' channels (config.Guest).
+        self.rosters = {config.roster.guild_id: config.roster,
+                        **{g.roster.guild_id: g.roster for g in config.guests}}
+        self.guests = {int(g.channel_id): g for g in config.guests}
         # Message id -> channel id, so replies to thread messages go to the thread.
         self.where: OrderedDict[int, int] = OrderedDict()
         # Message id -> the buttons on it, stopped when an edit or delete drops them.
@@ -75,12 +79,17 @@ class DiscordChat:
 
     # --- conversion ----------------------------------------------------------
 
+    def roster(self, user: Any) -> Roster:
+        """The roster of the server this member is on; a user without one gets our own."""
+        guild = getattr(user, "guild", None)
+        return self.rosters.get(str(guild.id), self.config.roster) if guild is not None else self.config.roster
+
     def is_admin(self, member: Any) -> bool:
         roles = getattr(member, "roles", None) or []
-        return any(str(role.id) == self.config.roster.admin_role_id for role in roles)
+        return any(str(role.id) == self.roster(member).admin_role_id for role in roles)
 
-    async def member(self, user_id: int) -> Any:
-        guild = self.client.get_guild(int(self.config.roster.guild_id))
+    async def member(self, guild_id: int, user_id: int) -> Any:
+        guild = self.client.get_guild(guild_id)
         if guild is None:
             return None
         member = guild.get_member(user_id)
@@ -94,7 +103,7 @@ class DiscordChat:
     def author(self, user: Any, webhook_id: Any) -> Author:
         return classify(self.config, str(user.id), getattr(user, "display_name", user.name),
                         is_bot=bool(user.bot), webhook_id=str(webhook_id) if webhook_id else None,
-                        is_admin=self.is_admin(user))
+                        is_admin=self.is_admin(user), roster=self.roster(user))
 
     async def convert(self, message: Any, channel: Any = None) -> Incoming:
         channel = channel or message.channel
@@ -114,10 +123,13 @@ class DiscordChat:
                 reply_to_author = str(resolved.author.id)
                 reply_to_name = self.author(resolved.author, resolved.webhook_id).name
         self.remember(message.id, channel.id)
+        parent = channel.parent_id if thread else channel.id
+        guest = self.guests.get(parent)
         return Incoming(
             id=str(message.id),
-            channel_id=str(channel.parent_id if thread else channel.id),
-            thread_id=str(channel.id) if thread else None,
+            channel_id=self.config.channel_id if guest else str(parent),
+            thread_id=str(channel.id) if thread or guest else None,
+            guest=guest.channel_id if guest else None,
             author=self.author(message.author, message.webhook_id),
             content=message.content,
             mentions=mentioned_users(message.mentions, message.role_mentions),
@@ -126,7 +138,7 @@ class DiscordChat:
             attachments=tuple(Attachment(a.filename, a.url, a.size) for a in message.attachments),
             reply_to_id=reply_to_id,
             reply_to_name=reply_to_name,
-            thread_name=channel.name if thread else None,
+            thread_name=f"{channel.name}, on {guest.name}" if guest else channel.name if thread else None,
         )
 
     def remember(self, message_id: int, channel_id: int) -> None:
@@ -180,7 +192,7 @@ class DiscordChat:
     async def on_message(self, message: Any) -> None:
         if not self.ready or message.guild is None:
             return
-        if str(message.guild.id) != self.config.roster.guild_id or self.bridge is None:
+        if str(message.guild.id) not in self.rosters or self.bridge is None:
             return  # no bridge: selftest
         channel = message.channel
         if isinstance(channel, discord.PartialMessageable):
@@ -193,11 +205,11 @@ class DiscordChat:
         await self.bridge.on_message(await self.convert(message, channel))
 
     async def on_raw_reaction_add(self, payload: Any) -> None:
-        if not self.ready or payload.guild_id is None or str(payload.guild_id) != self.config.roster.guild_id:
+        if not self.ready or payload.guild_id is None or str(payload.guild_id) not in self.rosters:
             return
         if self.bridge is None:
             return
-        member = payload.member or await self.member(payload.user_id)
+        member = payload.member or await self.member(payload.guild_id, payload.user_id)
         if member is None:
             return
         ours = str(getattr(payload, "message_author_id", None)) == self.config.me.discord_id
@@ -215,7 +227,8 @@ class DiscordChat:
         return self.channel
 
     async def thread(self, thread_id: str) -> Any:
-        """One of the channel's threads, archived ones included."""
+        """One of the channel's threads, archived ones included; or another server's channel
+        (config.guests) or one of its threads."""
         thread = self.client.get_channel(int(thread_id))
         if thread is None:
             try:
@@ -224,13 +237,17 @@ class DiscordChat:
                 raise ChatError(f"there is no thread {thread_id}") from error
             except discord.HTTPException as error:
                 raise ChatError(f"could not open thread {thread_id}: {error}") from error
-        if not isinstance(thread, discord.Thread) or thread.parent_id != self.channel.id:
+        if int(thread_id) in self.guests:
+            return thread
+        if not isinstance(thread, discord.Thread) or (thread.parent_id != self.channel.id
+                                                      and thread.parent_id not in self.guests):
             raise ChatError(f"{thread_id} is not a thread of this channel")
         return thread
 
     async def destination(self, message: Outgoing) -> Any:
         if message.new_thread is not None:
-            return self.channel
+            # The bridge gives another server's channel here when the thread belongs there.
+            return self.channel if message.thread is None else await self.thread(message.thread)
         if message.thread is None:
             return self.target(message.reply_to)
         channel = self.channel if message.thread == MAIN else await self.thread(message.thread)
@@ -284,7 +301,9 @@ class DiscordChat:
 
     def url(self, message_id: str) -> str:
         channel_id = self.where.get(int(message_id), self.channel.id)
-        return f"https://discord.com/channels/{self.config.roster.guild_id}/{channel_id}/{message_id}"
+        channel: Any = self.client.get_channel(channel_id) if self.guests else None
+        guild_id = channel.guild.id if channel is not None else self.config.roster.guild_id
+        return f"https://discord.com/channels/{guild_id}/{channel_id}/{message_id}"
 
     def partial(self, message_id: str) -> Any:
         channel_id = self.where.get(int(message_id), self.channel.id)

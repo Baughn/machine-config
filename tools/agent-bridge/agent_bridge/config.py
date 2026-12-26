@@ -70,6 +70,16 @@ class Roster:
 
 
 @dataclass(frozen=True)
+class Guest:
+    """A channel on another Discord server where this identity can be addressed as well
+    (Baughn, msg 1586401078633562153). Its roster is its own: roles don't carry over."""
+
+    channel_id: str
+    name: str  # the server, as the agent sees it
+    roster: Roster
+
+
+@dataclass(frozen=True)
 class Limits:
     bot_streak: int = 30
     turns_per_hour: int = 60
@@ -123,6 +133,7 @@ class Config:
     rcon_ask: tuple[str, ...] = ()  # always a human, even in auto mode
     skills: tuple[str, ...] = ()  # project skills in <workdir>/.claude/skills
     ask_agents: tuple[str, ...] = ()  # agents the ask_agent tool may ask
+    guests: tuple[Guest, ...] = ()
     read_channels: bool = False  # the discord_read tool (channels.py)
     ship: Ship | None = None
     advisor: str | None = None  # model for the server-side advisor tool
@@ -193,6 +204,18 @@ def parse_roster(data: dict[str, Any]) -> Roster:
     if len(ids) != len(set(ids)):
         raise ConfigError("duplicate Discord IDs in the roster")
     return roster
+
+
+def _guests(value: Any, roster: Roster, channel_id: str) -> tuple[Guest, ...]:
+    if not isinstance(value, list) or not all(isinstance(g, dict) for g in value):
+        raise ConfigError("guests must be a list of tables")
+    guests = tuple(Guest(str(g["channel_id"]), str(g["name"]), parse_roster(g["roster"])) for g in value)
+    for ids in ([roster.guild_id, *(g.roster.guild_id for g in guests)], [channel_id, *(g.channel_id for g in guests)]):
+        if len(ids) != len(set(ids)):
+            raise ConfigError("guests must be on different servers")
+    if any(g.roster.owner.discord_id != roster.owner.discord_id for g in guests):
+        raise ConfigError("every server must have the same owner")
+    return guests
 
 
 def _titles(value: Any) -> dict[str, str]:
@@ -269,7 +292,8 @@ def parse(data: dict[str, Any], state: Path) -> Config:
         workdir=Path(data["workdir"]),
         state=state,
         channel_id=str(data["channel_id"]),
-        roster=parse_roster(data["roster"]),
+        roster=(roster := parse_roster(data["roster"])),
+        guests=_guests(data.get("guests", []), roster, str(data["channel_id"])),
         triggers=frozenset(_strings(data, "triggers")),
         approvers=frozenset(_strings(data, "approvers")),
         owner_only=bool(data.get("owner_only", False)),

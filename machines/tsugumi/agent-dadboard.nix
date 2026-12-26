@@ -6,7 +6,7 @@
 # Inert until secrets/agent-dadboard-discord.age exists.
 # Sign in once on tsugumi with `dadboard-login` to link Svein's Gemini subscription.
 let
-  mainRoster = import ../../lib/agent-roster.nix;
+  family = import ../../lib/agent-roster-family.nix;
   user = "dadboard";
   home = "/var/lib/dadboard";
   workdir = "${home}/agent";
@@ -43,26 +43,6 @@ let
     3. For anything that might actually matter to Dad (tickets, appointments, family emails, deliveries, bills):
        post a short summary in Discord with your proposed plain-Norwegian card/event and ask Svein before publishing to Dad's wall.
   '';
-
-  dadboardRoster = {
-    guild_id = "1586385158880239699";
-    admin_role_id = "1586397939620782131";
-    humans = {
-      baughn = {
-        discord_id = mainRoster.humans.baughn.discordId;
-        role = "owner";
-      };
-      # Add sister once she creates a Discord account:
-      # sister = { discord_id = "..."; role = "admin"; };
-    };
-    agents = {
-      dadboard = {
-        discord_id = "1586387636539494533";
-        display_name = "Fixer";
-        description = "Private Dadboard family agent (Gemini Neon) for email triage, board curation, diagnostics, and approved fixes.";
-      };
-    };
-  };
 in
 lib.mkIf enabled {
   age.secrets."agent-dadboard-discord" = {
@@ -89,13 +69,14 @@ lib.mkIf enabled {
     inherit user workdir;
     backend = "agy";
     model = "gemini-4-neon-high";
-    channelId = "1586385249854558208";
-    customRoster = dadboardRoster;
+    channelId = family.channelId;
+    customRoster = family.roster;
     tokenFile = config.age.secrets."agent-dadboard-discord".path;
     promptFile = ./agents/dadboard.md;
     # Owner (and later sister as admin) can talk to Fixer; only owner approves ship.
     triggers = [ "owner" "admin" ];
     approvers = [ "owner" ];
+    askAgents = [ "saya" ]; # NixOS-level changes (Baughn, msg 1586401078633562153)
     triggerSources.new-emails = newEmailsTrigger;
     ship = lib.mkIf shipReady {
       unit = "dadboard-ship";

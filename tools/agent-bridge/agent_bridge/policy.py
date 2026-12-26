@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import enum
 
-from .config import Config
+from .config import Config, Roster
 
 COMMANDS = ("stop", "pause", "resume", "reset", "status")
 
@@ -52,6 +52,9 @@ class Incoming:
     reply_to_id: str | None = None
     thread_name: str | None = None
     reply_to_name: str | None = None  # who wrote the message this replies to, for display
+    # The other server's channel (config.Guest.channel_id) it came from. The bridge treats that
+    # channel as a thread: thread_id is it or one of its threads, channel_id our own channel.
+    guest: str | None = None
 
     @property
     def reply_note(self) -> str:
@@ -82,9 +85,10 @@ class Command:
 
 
 def classify(config: Config, author_id: str, name: str, *, is_bot: bool,
-             webhook_id: str | None, is_admin: bool) -> Author:
-    """Who wrote a message. `is_admin` is the live guild role check."""
-    roster = config.roster
+             webhook_id: str | None, is_admin: bool, roster: Roster | None = None) -> Author:
+    """Who wrote a message. `is_admin` is the live guild role check, `roster` that of the
+    server it was written on (default: our own)."""
+    roster = roster or config.roster
     if webhook_id is not None:
         if webhook_id == roster.watchdog_webhook_id or webhook_id in roster.context_webhook_ids:
             return Author(author_id, name, Kind.WATCHDOG, None)
@@ -118,6 +122,14 @@ STREAK_LIMIT = "bot streak limit"
 
 
 def route(config: Config, message: Incoming, *, bot_streak: int, paused: bool) -> Decision:
+    decision = _route(config, message, bot_streak=bot_streak, paused=paused)
+    if message.guest is not None and decision.route is Route.CONTEXT and decision.reason != STREAK_LIMIT:
+        # The other server's own affairs stay out of the session unless someone brings them to us.
+        return Decision(Route.IGNORE, f"another server: {decision.reason}")
+    return decision
+
+
+def _route(config: Config, message: Incoming, *, bot_streak: int, paused: bool) -> Decision:
     author = message.author
     if message.channel_id != config.channel_id:
         return Decision(Route.IGNORE, "outside the channel")

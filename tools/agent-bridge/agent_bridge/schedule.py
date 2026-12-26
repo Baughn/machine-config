@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -55,6 +55,7 @@ class Schedule:
     due: float
     every: float | None  # seconds between repeats; None: once
     created: float
+    guest: str | None = None  # the other server's channel it was set for (config.Guest)
 
     def describe(self, now: float) -> str:
         minutes = max(0, round((self.due - now) / 60))
@@ -79,10 +80,11 @@ class Schedules:
     def save(self) -> None:
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps({"next_id": self.next_id,
-                                         "schedules": [asdict(s) for s in self.items]}))
+                                         "schedules": [{k: v for k, v in asdict(s).items() if k != "guest" or v}
+                                                       for s in self.items]}))
         temporary.replace(self.path)
 
-    def add(self, args: dict[str, Any], now: float) -> Schedule:
+    def add(self, args: dict[str, Any], now: float, guest: str | None = None) -> Schedule:
         note = str(args.get("note") or "").strip()
         if not note:
             raise ScheduleError("note is required")
@@ -103,7 +105,7 @@ class Schedules:
                 raise ScheduleError(f"every_minutes must be at least {MIN_EVERY / 60:g}")
         if len(self.items) >= MAX_SCHEDULES:
             raise ScheduleError(f"you already have {MAX_SCHEDULES} schedules; cancel some first")
-        schedule = Schedule(f"s{self.next_id}", note, due, every, now)
+        schedule = Schedule(f"s{self.next_id}", note, due, every, now, guest)
         self.next_id += 1
         self.items.append(schedule)
         self.save()
@@ -130,11 +132,15 @@ class Schedules:
         for schedule in due:
             if schedule.every is not None:
                 skipped = (now - schedule.due) // schedule.every + 1
-                kept.append(Schedule(schedule.id, schedule.note, schedule.due + skipped * schedule.every,
-                                     schedule.every, schedule.created))
+                kept.append(replace(schedule, due=schedule.due + skipped * schedule.every))
         self.items = sorted(kept, key=lambda s: s.due)
         self.save()
         return due
+
+    def public(self, now: float) -> str:
+        """The listing for our own channel: without what belongs to another server."""
+        items = [replace(s, note="(for another server)") if s.guest else s for s in self.items]
+        return "\n".join(s.describe(now) for s in sorted(items, key=lambda s: s.due)) or "(no schedules)"
 
     def listing(self, now: float) -> str:
         if not self.items:
