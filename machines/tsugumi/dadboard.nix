@@ -1,25 +1,98 @@
 { config, lib, pkgs, dadboard, ... }:
+# Dadboard: the family curation UI, signed UI bundles for the wall tablet, and the Altibox
+# ADB tunnel (dad.brage.info, behind Caddy). The code comes from the dadboard flake input.
+# Fixer, the family agent, runs as the same user: see agent-dadboard.nix.
+let
+  package = pkgs.callPackage "${dadboard}/server" { };
+  webAppDir = "${dadboard}/web/app";
+  secret = name: config.age.secrets.${name}.path;
+  hasFixer = builtins.pathExists ../../secrets/agent-dadboard-discord.age;
+  # Wakes Fixer when mail arrives.
+  triggerDir = "/var/lib/agent-bridge/dadboard/triggers";
 
+  prestart = pkgs.writeShellScript "dadboard-prestart" ''
+    set -euo pipefail
+    install -d -m 0750 -o dadboard -g dadboard /var/lib/dadboard
+    install -d -m 0700 -o dadboard -g dadboard /var/lib/dadboard/adb-home /var/lib/dadboard/adb-home/.android
+    install -m 0600 -o dadboard -g dadboard ${secret "dadboard-altibox-adbkey"} /var/lib/dadboard/adb-home/.android/adbkey
+    install -m 0644 -o dadboard -g dadboard ${secret "dadboard-altibox-adbkey.pub"} /var/lib/dadboard/adb-home/.android/adbkey.pub
+    # Signs and stores a new bundle if web/app changed.
+    ${package}/bin/dadboard-server sync-bundle ${webAppDir} ${secret "dadboard-bundle-signing-key.pem"} /var/lib/dadboard/dadboard.sqlite 1
+    chown -h dadboard:dadboard /var/lib/dadboard/dadboard.sqlite*
+  '';
+in
 {
-  services.dadboard = {
-    enable = true;
-    package = pkgs.callPackage "${dadboard}/server" { };
-    # The family API and adb have no login of their own: local-web-access.nix
-    # keeps other local users off these ports (and adb's 5037). Change both.
-    bind = "127.0.0.1:8787";
-    adbTunnelPort = 15555;
-    environmentFile = config.age.secrets."dadboard.env".path;
-    adbPrivateKeyFile = config.age.secrets."dadboard-altibox-adbkey".path;
-    adbPublicKeyFile = config.age.secrets."dadboard-altibox-adbkey.pub".path;
-    bundleSigningKeyFile = config.age.secrets."dadboard-bundle-signing-key.pem".path;
-    webAppDir = "${dadboard}/web/app";
-    familyContacts = "";
-    agentTriggerDir = lib.mkIf (builtins.pathExists ../../secrets/agent-dadboard-discord.age)
-      "/var/lib/agent-bridge/dadboard/triggers";
+  environment.systemPackages = [ package ];
 
-    cloudflareTunnel = {
-      enable = true;
-      tokenEnvFile = config.age.secrets."dadboard-cloudflared.env".path;
+  users.users.dadboard = {
+    isSystemUser = true;
+    group = "dadboard";
+    home = "/var/lib/dadboard";
+  };
+  users.groups.dadboard = { };
+
+  systemd.services.dadboard = {
+    description = "Dadboard family dashboard and tablet ops server";
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    path = [ pkgs.android-tools pkgs.sqlite ];
+    serviceConfig = {
+      Type = "simple";
+      User = "dadboard";
+      Group = "dadboard";
+      StateDirectory = "dadboard";
+      StateDirectoryMode = "0750";
+      # Root-only: DADBOARD_TABLET_TOKEN, DADBOARD_DISCORD_WEBHOOK_URL, the Gmail app password.
+      EnvironmentFile = secret "dadboard.env";
+      Environment = [
+        # The family API and adb have no login of their own: local-web-access.nix
+        # keeps other local users off these ports (and adb's 5037). Change both.
+        "DADBOARD_BIND=127.0.0.1:8787"
+        "DADBOARD_ADB_TUNNEL_PORT=15555"
+        "DADBOARD_DB=/var/lib/dadboard/dadboard.sqlite"
+        "DADBOARD_ADB_HOME=/var/lib/dadboard/adb-home"
+        "DADBOARD_FAMILY_CONTACTS=" # "Svein=+353 ...;Søster=+47 ..."
+        "RUST_LOG=info,dadboard_server=info"
+      ] ++ lib.optional hasFixer "DADBOARD_AGENT_TRIGGER_DIR=${triggerDir}";
+      # Root, for the signing key. "!" and not "+", so that the sandbox below still applies:
+      # Fixer owns /var/lib/dadboard, can restart this by killing the server, and could leave
+      # links there to files elsewhere.
+      ExecStartPre = "!${prestart}";
+      ExecStart = "${package}/bin/dadboard-server serve";
+      Restart = "on-failure";
+      RestartSec = "5s";
+
+      ProtectSystem = "strict";
+      ReadWritePaths = lib.optional hasFixer triggerDir;
+      ProtectHome = true;
+      PrivateTmp = true;
+      PrivateDevices = true;
+      ProtectKernelTunables = true;
+      ProtectControlGroups = true;
+      RestrictSUIDSGID = true;
+      LockPersonality = true;
+      NoNewPrivileges = true;
+    };
+  };
+
+  # The tunnel is managed in Cloudflare's dashboard and goes to Caddy.
+  systemd.services.dadboard-cloudflared = {
+    description = "Cloudflare Tunnel connector for Dadboard (dashboard-managed)";
+    after = [ "network-online.target" "caddy.service" ];
+    wants = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "simple";
+      DynamicUser = true;
+      EnvironmentFile = secret "dadboard-cloudflared.env"; # TUNNEL_TOKEN
+      ExecStart = "${pkgs.cloudflared}/bin/cloudflared tunnel --no-autoupdate run";
+      Restart = "always";
+      RestartSec = "5s";
+      NoNewPrivileges = true;
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
     };
   };
 }

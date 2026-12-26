@@ -157,7 +157,6 @@
 
       tsugumi = {
         modules = [
-          dadboard.nixosModules.default
           ./machines/tsugumi
           {
             nixpkgs.overlays = [ claudeCodeOverlay ];
@@ -210,6 +209,10 @@
       '';
       punch-vm = import ./tests/punch-vm.nix { inherit pkgs; };
       local-web-access = import ./tests/local-web-access-vm.nix { inherit pkgs; };
+      dadboard-vm = import ./tests/dadboard-vm.nix {
+        inherit dadboard;
+        pkgs = import nixpkgs { inherit system; overlays = [ craneOverlay ]; };
+      };
       dadboard-ship-vm = import ./tests/dadboard-ship-vm.nix {
         inherit dadboard;
         pkgs = import nixpkgs { inherit system; overlays = [ craneOverlay ]; };
