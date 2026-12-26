@@ -48,6 +48,16 @@ let
         default = "test";
         description = "Which roster channel this identity lives in.";
       };
+      channelId = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Explicit Discord channel ID overriding lib/agent-roster.nix (for private guilds).";
+      };
+      customRoster = lib.mkOption {
+        type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
+        default = null;
+        description = "Optional per-instance roster table (guild_id, admin_role_id, humans, agents) for isolated private guilds.";
+      };
       tokenFile = lib.mkOption { type = lib.types.str; description = "The bot's Discord token (read by root via LoadCredential)."; };
       backend = lib.mkOption {
         type = lib.types.enum [ "claude" "agy" ];
@@ -359,7 +369,7 @@ let
     mcp_proxy = if isAgy i then lib.getExe pkgs.socat else null;
     inherit (i) workdir triggers approvers ask deny model fake limits;
     allow = i.allow ++ lib.optionals i.builtinTools [ "Bash(easel *)" "Bash(scratch *)" ];
-    channel_id = roster.channels.${i.channel};
+    channel_id = if i.channelId != null then i.channelId else roster.channels.${i.channel};
     owner_only = i.ownerOnly;
     permission_mode = i.permissionMode;
     auto_approve = i.autoApprove;
@@ -400,7 +410,7 @@ let
       max_bytes = i.sources.maxBytes;
       system = pkgs.stdenv.hostPlatform.system;
     };
-    roster = rosterToml;
+    roster = if i.customRoster != null then i.customRoster else rosterToml;
   });
   # triggerTimers: one oneshot + timer per (instance, source), writing the spool file.
   timers = lib.listToAttrs (lib.concatLists (lib.mapAttrsToList (name: i:
@@ -440,10 +450,13 @@ in
   };
 
   config = lib.mkIf (cfg.instances != { }) {
-    assertions = lib.concatLists (lib.mapAttrsToList (name: i: [
+    assertions = lib.concatLists (lib.mapAttrsToList (name: i:
+      let
+        effAgents = if i.customRoster != null then i.customRoster.agents else roster.agents;
+      in [
       {
-        assertion = roster.agents ? ${name};
-        message = "agent-channel: ${name} is not in lib/agent-roster.nix";
+        assertion = effAgents ? ${name};
+        message = "agent-channel: ${name} is not in its roster's agents";
       }
       {
         assertion = !i.ownerOnly || (i.triggers == [ "owner" ] && i.approvers == [ "owner" ]);
@@ -467,7 +480,7 @@ in
         message = "agent-channel: ${name}'s autoApprove needs the claude backend, permissionMode default and no ask or rcon.ask rules";
       }
       {
-        assertion = lib.all (a: a != name && roster.agents ? ${a}) i.askAgents;
+        assertion = lib.all (a: a != name && effAgents ? ${a}) i.askAgents;
         message = "agent-channel: ${name}'s askAgents must be other roster agents";
       }
       {
@@ -476,7 +489,7 @@ in
         message = "agent-channel: ${name}'s board needs a socket, or a url with a tokenFile";
       }
       {
-        assertion = roster.channels.${i.channel} != null;
+        assertion = i.channelId != null || roster.channels.${i.channel} != null;
         message = "agent-channel: the roster has no ${i.channel} channel (${name})";
       }
     ]) cfg.instances);

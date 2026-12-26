@@ -51,7 +51,9 @@
 
     "dadboard.env" = {
       file = ../../secrets/dadboard.env.age;
-      owner = "dadboard";
+      # Root-owned: systemd reads EnvironmentFile as root before dropping to user `dadboard`,
+      # keeping Gmail App Password and tablet bearer token unreadable by the Fixer AI agent.
+      owner = "root";
       mode = "0400";
     };
     "dadboard-altibox-adbkey" = {
@@ -66,7 +68,8 @@
     };
     "dadboard-bundle-signing-key.pem" = {
       file = ../../secrets/dadboard-bundle-signing-key.pem.age;
-      owner = "dadboard";
+      # Root-owned: only root preStart and dadboard-ship@ (after Svein's ✅) can sign bundles.
+      owner = "root";
       mode = "0400";
     };
     "dadboard-cloudflared.env" = {

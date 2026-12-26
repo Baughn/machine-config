@@ -60,4 +60,7 @@ in
   "dadboard-altibox-adbkey.pub.age".publicKeys = [ svein sveinKaho tsugumi ];
   "dadboard-bundle-signing-key.pem.age".publicKeys = [ svein sveinKaho tsugumi ];
   "dadboard-cloudflared.env.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "agent-dadboard-discord.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "agent-dadboard-gh-pat.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "dadboard-ship-webhook.age".publicKeys = [ svein sveinKaho tsugumi ];
 }

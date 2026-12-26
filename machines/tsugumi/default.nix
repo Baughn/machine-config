@@ -61,6 +61,8 @@ in
     ./agent-sec.nix
     ./neon-git.nix
     ./dadboard.nix
+    ./agent-dadboard.nix
+    ./dadboard-ship.nix
   ];
 
   ## Boot
