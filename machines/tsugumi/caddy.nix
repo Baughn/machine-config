@@ -261,6 +261,12 @@
           reverse_proxy 127.0.0.1:8787
         }
 
+        # Returns any mail in the mailbox, and every auth.brage.info account passes the
+        # login below. Only Fixer uses it, on loopback.
+        handle /api/family/imap/search* {
+          respond 403
+        }
+
         handle {
           import password
           reverse_proxy 127.0.0.1:8787
