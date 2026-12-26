@@ -46,7 +46,7 @@ let
 
   dadboardRoster = {
     guild_id = "1586385158880239699";
-    admin_role_id = "0";
+    admin_role_id = "1586397939620782131";
     humans = {
       baughn = {
         discord_id = mainRoster.humans.baughn.discordId;
