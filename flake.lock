@@ -74,11 +74,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798296296,
-        "narHash": "sha256-s7xR05BKr40+BEl8hcycUMe9WQx2++1ZdUPpA+G9mv8=",
+        "lastModified": 1798296894,
+        "narHash": "sha256-7ennHTyRAGyfZyNJSWbEo6G4LAFbgp9aPHZUTY9U8pw=",
         "owner": "Baughn",
         "repo": "dadboard",
-        "rev": "2cb8124babff256665fac7f2ab6bfe68fdb2e95f",
+        "rev": "946ce05865838304939628cac60c1d30155abe3f",
         "type": "github"
       },
       "original": {
