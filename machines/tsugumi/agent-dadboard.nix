@@ -27,22 +27,8 @@ let
     exec ${pkgs.jujutsu}/bin/jj git clone --colocate https://github.com/Baughn/dadboard.git ${repo}
   '';
 
-  # Until 2026-12-26 Fixer ran as `dadboard`, in /var/lib/dadboard. Bring its notes, clone and
-  # Gemini sign-in over, once. Runs as root just before the bridge starts, but each side of the
-  # copy runs as its own user, so root follows no link. The old files stay where they are.
-  migrate = pkgs.writeShellScript "fixer-migrate" ''
-    set -euo pipefail
-    [ -e ${home}/.migrated ] && exit 0
-    if [ -d /var/lib/dadboard/agent ]; then
-      ${pkgs.util-linux}/bin/runuser -u dadboard -- ${pkgs.gnutar}/bin/tar -C /var/lib/dadboard \
-          --exclude='./dadboard.sqlite*' --exclude=./adb-home -cf - . \
-        | ${pkgs.util-linux}/bin/runuser -u ${user} -- ${pkgs.gnutar}/bin/tar -C ${home} --no-overwrite-dir -xf -
-      chown -hR ${user}:${user} /var/lib/agent-bridge/dadboard
-    fi
-    ${pkgs.util-linux}/bin/runuser -u ${user} -- touch ${home}/.migrated
-  '';
-
-  publish = pkgs.writeShellScriptBin "dadboard-publish" ''
+  # The bridge's ship tool runs this; the name is fixed there.
+  publish = pkgs.writeShellScriptBin "agent-publish" ''
     set -eu
     umask 022
     ${pkgs.git}/bin/git -C ${repo} bundle create ${outbox}/dadboard.bundle.tmp --branches='dadboard/*'
@@ -112,7 +98,7 @@ lib.mkIf enabled {
       JJ_EMAIL = "dadboard-fixer@brage.info";
     };
     serviceConfig = {
-      ExecStartPre = [ "+${migrate}" "${clone}" ];
+      ExecStartPre = [ "${clone}" ];
       NoNewPrivileges = true;
       ProtectSystem = "strict";
       ProtectHome = true;

@@ -16,8 +16,13 @@ let
     install -d -m 0700 -o dadboard -g dadboard /var/lib/dadboard/adb-home /var/lib/dadboard/adb-home/.android
     install -m 0600 -o dadboard -g dadboard ${secret "dadboard-altibox-adbkey"} /var/lib/dadboard/adb-home/.android/adbkey
     install -m 0644 -o dadboard -g dadboard ${secret "dadboard-altibox-adbkey.pub"} /var/lib/dadboard/adb-home/.android/adbkey.pub
-    # Signs and stores a new bundle if web/app changed.
-    ${package}/bin/dadboard-server sync-bundle ${webAppDir} ${secret "dadboard-bundle-signing-key.pem"} /var/lib/dadboard/dadboard.sqlite 1
+    # Signs and stores a new bundle if web/app changed, once per version of the flake input:
+    # dadboard-ship sends Fixer's newer web/app to the tablet before the input is updated here,
+    # and a restart in between must not send the old one again.
+    if [ "$(cat /var/lib/dadboard/web-app-synced 2>/dev/null)" != ${webAppDir} ]; then
+      ${package}/bin/dadboard-server sync-bundle ${webAppDir} ${secret "dadboard-bundle-signing-key.pem"} /var/lib/dadboard/dadboard.sqlite 1
+      echo ${webAppDir} > /var/lib/dadboard/web-app-synced
+    fi
     chown -h dadboard:dadboard /var/lib/dadboard/dadboard.sqlite*
   '';
 in

@@ -187,7 +187,7 @@ def copy_bundle():
     try:
         fd = os.open(BUNDLE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as error:
-        raise Refused(f"no readable agent bundle ({error.strerror}); run dadboard-publish first")
+        raise Refused(f"no readable agent bundle ({error.strerror}); run agent-publish first")
     with open(fd, "rb") as source:
         info = os.fstat(fd)
         if not stat_module.S_ISREG(info.st_mode) or info.st_size > BUNDLE_MAX:
@@ -203,7 +203,7 @@ def prepare(repo, commit):
     git(repo, "fetch", "--prune", "origin")
     git(repo, "fetch", str(copy_bundle()), "+refs/heads/*:refs/agent/*")
     if git(repo, "cat-file", "-e", f"{commit}^{{commit}}", check=False).returncode != 0:
-        raise Refused(f"{commit} is not in Fixer's bundle; run dadboard-publish")
+        raise Refused(f"{commit} is not in Fixer's bundle; run agent-publish")
     main_ref = git(repo, "rev-parse", "origin/main").stdout.strip()
     if main_ref == commit:
         raise Refused("that commit is already origin/main")
@@ -272,13 +272,13 @@ def ship(commit, out):
     git(repo, "-c", "core.symlinks=false", "checkout", "--detach", "--force", commit)
     run_web_tests(repo)
 
-    needs_server_deploy = any(p.startswith(("server/", "nixos/")) for p in changed)
+    needs_server_deploy = any(p.startswith("server/") for p in changed)
     has_web_change = any(p.startswith("web/app/") for p in changed)
     action_note = "push to `Baughn/dadboard` `main`"
     if has_web_change:
         action_note += " + OTA-push `web/app/` to Dad's tablet"
     if needs_server_deploy:
-        action_note += " *(server/NixOS changes apply on next `deploy tsugumi`)*"
+        action_note += " *(the server change goes live once Saya updates the `dadboard` input in machine-config)*"
 
     hook = webhook_id(webhook_url())
     prompt = "\n".join([
@@ -308,7 +308,7 @@ def ship(commit, out):
     print(f"pushed {commit} to origin/main", file=out, flush=True)
 
     ota_note = sync_and_push_ota(repo, out) if has_web_change else "no web/app changes"
-    extra = " (Run `deploy tsugumi` to apply server/NixOS changes.)" if needs_server_deploy else ""
+    extra = " (The server change is not live yet: ask Saya to update the `dadboard` input.)" if needs_server_deploy else ""
     post(f"✅ Shipped `{commit[:12]}` to `main` — {ota_note}.{extra}")
 
 

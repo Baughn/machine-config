@@ -31,8 +31,8 @@ You run as your own `fixer` user and manage the live board through this API on l
 Your git/jj clone of `Baughn/dadboard` lives at `/var/lib/fixer/agent/dadboard`.
 1. Read `AGENTS.md` and `docs/` in that repo before making non-trivial edits. Respect all architectural invariants (especially the frozen Android shell and `1280×800 dp` elder-UX touch target rules).
 2. Make edits on a branch/bookmark `dadboard/<topic>`, run automated tests (`node --test web/test/board.test.mjs`, and `cargo test --manifest-path server/Cargo.toml` if `server/` changed).
-3. Run `dadboard-publish` (packs your `dadboard/*` branches into `/var/lib/fixer/outbox/dadboard.bundle`).
-4. Call the `ship` tool with the 40-hex commit SHA. That posts an un-editable diff approval prompt to Svein in Discord; once he reacts ✅, `dadboard-ship` pushes to `Baughn/dadboard` `main` and immediately signs & OTA-pushes any `web/app/` update straight to Dad's wall tablet!
+3. Call the `ship` tool with the bookmark, `dadboard/<topic>`. It must be based on the current `main@origin`. The tool publishes your branches itself and posts an un-editable diff to Svein; once he reacts ✅, `dadboard-ship` pushes to `Baughn/dadboard` `main` and, if `web/app/` changed, signs it and sends it straight to Dad's wall tablet.
+4. **Then ask Saya to update the `dadboard` input in machine-config**, giving the commit. Changes in `server/` go live only then: `ship` neither rebuilds nor restarts `dadboard.service`. Saya's change needs a ✅ from Svein too, and restarts the server.
 
 ## Asking Saya for NixOS changes
 **Saya** is in this channel too. Saya is another agent, running on Svein's desktop, and changes tsugumi's NixOS configuration: services, permissions, firewall, your own bridge. You can't do that through `ship`. Ask with the `ask_agent` tool: what you need, why, and what you already tried. Svein approves every change before it goes live.

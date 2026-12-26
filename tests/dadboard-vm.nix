@@ -1,7 +1,7 @@
 { pkgs, dadboard }:
 # dadboard.service prepares its folder as root, but the folder belongs to `dadboard`: links left
-# there must not let root change anything elsewhere. And Fixer (its bridge idles, `fake`) moves
-# from that user to its own, keeps its files, and can't reach dadboard's.
+# there must not let root change anything elsewhere. And Fixer (its bridge idles, `fake`) has a
+# user of its own and can't reach dadboard's files.
 pkgs.testers.runNixOSTest {
   name = "dadboard";
   nodes.machine = { lib, ... }: {
@@ -20,10 +20,11 @@ pkgs.testers.runNixOSTest {
     config = {
       _module.args = { inherit dadboard; };
       networking.firewall.enable = true;
+      environment.systemPackages = [ pkgs.git pkgs.sqlite ];
       users.users = lib.genAttrs [ "caddy" "silverbullet" "minecraft" ] (_: { isNormalUser = true; });
       me.agentChannel.claudeTokenFile = "/var/lib/test/env";
       me.agentChannel.instances.dadboard.fake = true;
-      systemd.services.agent-bridge-dadboard.wantedBy = lib.mkForce [ ]; # after its old files exist
+      systemd.services.agent-bridge-dadboard.wantedBy = lib.mkForce [ ]; # after its clone exists
       age.secrets = lib.genAttrs [
         "agent-dadboard-discord" "dadboard-altibox-adbkey" "dadboard-altibox-adbkey.pub" "dadboard-bundle-signing-key.pem"
       ] (_: { }) // {
@@ -66,26 +67,33 @@ pkgs.testers.runNixOSTest {
     machine.succeed("test $(stat -c %U /var/lib/victimdir) = root")
     machine.succeed("rm /var/lib/dadboard/adb-home")
 
-    # Fixer as it was: its files under dadboard's home, its bridge's state owned by dadboard.
-    as_dadboard("cd /var/lib/dadboard; mkdir -p agent/notes agent/dadboard/.git .gemini/antigravity-cli")
-    as_dadboard("cd /var/lib/dadboard; echo mine > agent/notes/handoff.md; echo token > .gemini/antigravity-cli/login")
-    as_dadboard("ln -s /var/lib/test/env /var/lib/dadboard/agent/notes/link")
-    machine.succeed("echo {} > /var/lib/agent-bridge/dadboard/old.json")
-    machine.succeed("chown -R dadboard:dadboard /var/lib/agent-bridge/dadboard/old.json")
-    machine.succeed("ln -s /var/lib/victim /var/lib/agent-bridge/dadboard/link")
-    machine.succeed("systemctl start agent-bridge-dadboard.service dadboard.service")
-    machine.wait_for_open_port(8787)
-
     def fixer(command):
         return f"su -s /bin/sh fixer -c '{command}'"
 
+    # Without a clone the bridge would fetch one from GitHub.
+    machine.succeed(fixer("cd /var/lib/fixer/agent && git init -q -b dadboard/topic dadboard"))
+    machine.succeed("systemctl start agent-bridge-dadboard.service dadboard.service")
+    machine.wait_for_open_port(8787)
     machine.succeed("test $(ps -o user= -p $(systemctl show -P MainPID agent-bridge-dadboard)) = fixer")
-    machine.succeed(fixer("grep mine /var/lib/fixer/agent/notes/handoff.md"))
-    machine.succeed(fixer("grep token /var/lib/fixer/.gemini/antigravity-cli/login"))
-    machine.succeed(fixer("test -w /var/lib/agent-bridge/dadboard/old.json"))
-    machine.succeed("test $(stat -c %U /var/lib/victim) = root")
-    machine.fail("ls /var/lib/fixer/dadboard.sqlite /var/lib/fixer/adb-home")
-    machine.succeed("rm /var/lib/agent-bridge/dadboard/link")
+
+    # What the ship tool runs, with the bridge's own PATH.
+    machine.succeed(fixer("cd /var/lib/fixer/agent/dadboard && git -c user.name=x -c user.email=x commit -q --allow-empty -m x"))
+    path = machine.succeed("systemctl show -P Environment agent-bridge-dadboard | tr \" \" \"\\n\" | grep ^PATH=").strip()
+    machine.succeed(fixer(f"env {path} agent-publish"))
+    machine.succeed("test -s /var/lib/fixer/outbox/dadboard.bundle")
+
+    # dadboard-ship sent a newer web app than this config has: a restart keeps it.
+    def latest():
+        return machine.succeed("sqlite3 /var/lib/dadboard/dadboard.sqlite 'select max(manifest_seq) from bundles'").strip()
+
+    before = latest()
+    machine.succeed("mkdir /tmp/app && echo new > /tmp/app/index.html")
+    machine.succeed("dadboard-server sync-bundle /tmp/app /var/lib/test/key.pem /var/lib/dadboard/dadboard.sqlite 1")
+    shipped = latest()
+    assert int(shipped) == int(before) + 1, (before, shipped)
+    machine.succeed("systemctl restart dadboard.service")
+    machine.wait_for_open_port(8787)
+    assert latest() == shipped
 
     # Only the API is Fixer's.
     machine.succeed(fixer("curl --fail -s http://127.0.0.1:8787/healthz"))
@@ -100,10 +108,5 @@ pkgs.testers.runNixOSTest {
     machine.succeed(f"echo '{note}' > /tmp/note; chmod 644 /tmp/note")
     as_dadboard("cp /tmp/note /var/lib/agent-triggers/dadboard/a.json")
     machine.succeed(fixer("grep new-emails /var/lib/agent-triggers/dadboard/a.json && rm -f /var/lib/agent-triggers/dadboard/a.json"))
-
-    # A second start leaves Fixer's files alone.
-    machine.succeed(fixer("echo newer > /var/lib/fixer/agent/notes/handoff.md"))
-    machine.succeed("systemctl restart agent-bridge-dadboard.service")
-    machine.succeed(fixer("grep newer /var/lib/fixer/agent/notes/handoff.md"))
   '';
 }
