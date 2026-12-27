@@ -103,10 +103,14 @@ pkgs.testers.runNixOSTest {
     machine.fail(fixer(f"cat /proc/{pid}/environ"))
     machine.fail(fixer(f"kill {pid}"))
 
-    # The server's note about new mail reaches Fixer's bridge.
+    # The server's note about new mail reaches Fixer's bridge, which can delete it from inside its sandbox.
     note = '{"source": "new-emails", "note": "x"}'
     machine.succeed(f"echo '{note}' > /tmp/note; chmod 644 /tmp/note")
     as_dadboard("cp /tmp/note /var/lib/agent-triggers/dadboard/a.json")
-    machine.succeed(fixer("grep new-emails /var/lib/agent-triggers/dadboard/a.json && rm -f /var/lib/agent-triggers/dadboard/a.json"))
+    bridge = machine.succeed("systemctl show -P MainPID agent-bridge-dadboard").strip()
+    inside = f"nsenter -t {bridge} -m setpriv --reuid fixer --regid fixer --clear-groups "
+    machine.fail(inside + "touch /var/lib/agent-triggers/x")
+    machine.succeed(inside + "grep new-emails /var/lib/agent-triggers/dadboard/a.json")
+    machine.succeed(inside + "rm -f /var/lib/agent-triggers/dadboard/a.json")
   '';
 }

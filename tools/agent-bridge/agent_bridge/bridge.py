@@ -651,14 +651,16 @@ class Bridge:
         self.agent_requests, self.replied = set(), set()
 
     def consumed(self, entries: list[Entry]) -> None:
-        """The agent has seen these entries: their spool files are done."""
+        """The agent has seen these entries: their spool files are done. A file that can't be
+        removed stays in spool_queued, or it would start a turn again at every poll."""
         for entry in entries:
             for path in entry.files:
-                self.spool_queued.discard(path)
                 try:
                     path.unlink(missing_ok=True)
                 except OSError:
                     log.exception("could not remove trigger file %s", path)
+                else:
+                    self.spool_queued.discard(path)
 
     # --- inbound -----------------------------------------------------------
 

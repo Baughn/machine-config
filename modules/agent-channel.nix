@@ -547,6 +547,9 @@ in
         RestartMaxDelaySec = "60s";
       } // i.serviceConfig // {
         ExecStartPre = [ "${pruneSkills i}" ] ++ lib.toList (i.serviceConfig.ExecStartPre or [ ]);
+      } // lib.optionalAttrs (i.triggerWriters != { } && i.serviceConfig ? ProtectSystem) {
+        # The bridge deletes the files it has taken from the shared spool.
+        ReadWritePaths = lib.toList (i.serviceConfig.ReadWritePaths or [ ]) ++ [ "/var/lib/agent-triggers/${name}" ];
       };
       # A deploy doesn't cut a running turn: the bridge sees its unit file change and
       # restarts itself between turns (agent_bridge/bridge.py, update_ready).

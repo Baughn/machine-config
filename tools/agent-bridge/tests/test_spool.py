@@ -83,6 +83,23 @@ async def test_a_trigger_file_starts_one_turn(spooled: Harness) -> None:
     assert not first.exists() and not second.exists() and h.bridge.spool_queued == set()
 
 
+async def test_a_file_that_cannot_be_removed_starts_only_one_turn(
+        spooled: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    h = spooled
+    path = drop(h.config.state / "triggers", "c.json", {"source": "crash-analysis"})
+    h.bridge.poll_spool()
+
+    def read_only(self: Path, missing_ok: bool = False) -> None:
+        raise OSError(30, "Read-only file system")
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", read_only)
+        h.bridge.consumed(h.bridge.buffer)
+    h.bridge.buffer.clear()
+    h.bridge.poll_spool()
+    assert path.exists() and h.bridge.buffer == []
+
+
 async def test_files_wait_while_paused_or_over_the_limit(spooled: Harness) -> None:
     h = spooled
     d = h.config.state / "triggers"
