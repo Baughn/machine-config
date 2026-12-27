@@ -261,6 +261,12 @@ only after the turn that saw them, so a bridge restart in between repeats
 the trigger rather than losing it. Pause and the breaker hold them like
 schedules, and at most 6 spool batches start per hour; the rest wait.
 
+`promptTriggers` (2026-12-27, for the family tablet's chat) marks sources someone is
+waiting on, each with an hourly cap of its own: the bridge looks for new files every
+second and wakes at once. A running turn is paused (`Bridge.make_way`: the session is
+interrupted, as by Stop), the trigger gets a turn to itself, and then a turn goes on with
+the paused work. A `ship` that was waiting carries on in the background (`resume_ship`).
+
 `triggerTimers` fires a source on a systemd calendar (a oneshot as the agent's
 user writes the file; the note is the date). `unattendedTriggers` (2026-10-24,
 for the nightly free-research turn) marks sources whose turns run while nobody

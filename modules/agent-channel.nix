@@ -287,6 +287,16 @@ let
           sources, each from a file a listed user owns.
         '';
       };
+      promptTriggers = lib.mkOption {
+        type = lib.types.attrsOf lib.types.ints.positive;
+        default = { };
+        example = { tablet-chat = 30; };
+        description = ''
+          triggerSources someone is waiting on (source -> turns per hour): the bridge looks for
+          them every second instead of every minute, pauses a running turn for them (it goes on
+          afterwards), and gives each this cap of its own instead of sharing the 6 an hour. Together the caps must leave room under limits.turns_per_hour.
+        '';
+      };
       unattendedTriggers = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = [ ];
@@ -416,6 +426,7 @@ let
     unattended_sources = i.unattendedTriggers;
     thread_sources = i.triggerThreads;
     trigger_writers = i.triggerWriters;
+    prompt_sources = i.promptTriggers;
     shared_spool = if i.triggerWriters == { } then null else "/var/lib/agent-triggers/${name}";
     board = if i.board == null then null else lib.filterAttrs (_: v: v != null) {
       inherit (i.board) socket url;
@@ -483,8 +494,8 @@ in
         message = "agent-channel: ${name}'s unattendedTriggers must name triggerSources";
       }
       {
-        assertion = lib.all (s: lib.hasAttr s i.triggerSources) (lib.attrNames (i.triggerTimers // i.triggerThreads // i.triggerWriters));
-        message = "agent-channel: ${name}'s triggerTimers, triggerThreads and triggerWriters must name triggerSources";
+        assertion = lib.all (s: lib.hasAttr s i.triggerSources) (lib.attrNames (i.triggerTimers // i.triggerThreads // i.triggerWriters // i.promptTriggers));
+        message = "agent-channel: ${name}'s triggerTimers, triggerThreads, triggerWriters and promptTriggers must name triggerSources";
       }
       {
         assertion = !(lib.elem "agent" i.approvers);

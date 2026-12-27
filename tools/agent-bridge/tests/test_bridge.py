@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import itertools
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ import pytest
 
 from agent_bridge.approval import STOP, Verdict
 from agent_bridge import bridge as bridge_module
-from agent_bridge.bridge import Bridge
+from agent_bridge.bridge import Bridge, Entry
 from agent_bridge.config import DEFAULT_MODEL, ConfigError, parse
 from agent_bridge.prompt import system_prompt
 from agent_bridge.policy import Attachment, Incoming, Route, classify, may_approve, route
@@ -1282,6 +1283,25 @@ async def test_a_ship_cut_off_by_a_restart_reports_on_the_next_start(
     [entry] = again.bridge.buffer
     assert entry.trigger and entry.scheduled and "all machines deployed" in entry.line
     assert "fix-it" in entry.line and not again.bridge.ship_file.exists()
+
+
+async def test_a_pause_leaves_a_waiting_ship_to_the_bridge(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agent_bridge.bridge.SHIP_POLL", 0)
+    h = ship_harness(tmp_path)
+    h.bridge.config = dataclasses.replace(h.config, trigger_sources={"chat": "x"}, prompt_sources={"chat": 5})
+    h.bridge.run_command = Commands(["activating"] * 20 + ["active"])
+    (tmp_path / "logs" / f"{'a' * 40}.log").write_text("all machines deployed")
+    call = asyncio.create_task(h.bridge.tool_ship({"bookmark": "tsugumi-minecraft/fix-it"}))
+    while not h.bridge.ship_file.exists():
+        await asyncio.sleep(0)
+    h.bridge.running = True
+    h.bridge.buffer.append(Entry(h.msg(OWNER), True, "chat", scheduled=True, source="chat"))
+    await h.bridge.make_way()
+    assert "carries on" in await call
+    assert h.bridge.ship_task is not None
+    await h.bridge.ship_task
+    assert "all machines deployed" in h.bridge.buffer[-1].line and not h.bridge.ship_file.exists()
 
 
 async def test_ship_refuses_other_bookmarks_and_bad_hashes(tmp_path: Path) -> None:

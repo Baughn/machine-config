@@ -8,6 +8,7 @@ from pathlib import Path
 import tomllib
 from typing import Any
 
+from . import spool
 from .irc import IrcConfig
 from .sources import SourcesConfig
 
@@ -20,6 +21,7 @@ BASE_EFFORT = "medium"  # every turn starts here; the default on Opus 5.5
 
 
 IRC_TURN_RESERVE = 2  # turns per hour IRC wakes leave for everything else (bridge.poll_irc)
+TURN_RESERVE = 10  # turns per hour prompt_sources leave for messages
 
 
 class ConfigError(ValueError):
@@ -155,6 +157,8 @@ class Config:
     # A spool other users may write to: source -> the users who may fire it there (spool.py).
     shared_spool: Path | None = None
     trigger_writers: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # Sources someone is waiting on: looked for every second, each with an hourly cap of its own.
+    prompt_sources: dict[str, int] = field(default_factory=dict)
     idle_reset: float = 6 * 3600  # seconds without a turn before a handoff and new session; 0: never
     board: Board | None = None
     sources: SourcesConfig | None = None  # the fetch_source/package_source tools
@@ -229,6 +233,13 @@ def _titles(value: Any) -> dict[str, str]:
                                               for k, v in value.items()):
         raise ConfigError("thread_sources must map names to non-empty thread titles")
     return {k: " ".join(v.split()) for k, v in value.items()}
+
+
+def _caps(data: Any) -> dict[str, int]:
+    if not isinstance(data, dict) or not all(
+            isinstance(k, str) and type(v) is int and v > 0 for k, v in data.items()):
+        raise ConfigError("prompt_sources must map sources to turns per hour")
+    return dict(data)
 
 
 def _writers(value: Any) -> dict[str, tuple[str, ...]]:
@@ -333,6 +344,7 @@ def parse(data: dict[str, Any], state: Path) -> Config:
         thread_sources=_titles(data.get("thread_sources", {})),
         shared_spool=Path(data["shared_spool"]) if data.get("shared_spool") else None,
         trigger_writers=_writers(data.get("trigger_writers", {})),
+        prompt_sources=_caps(data.get("prompt_sources", {})),
         board=_board(data.get("board")),
         sources=_sources_tools(data.get("sources")),
         irc=_irc(data.get("irc")),
@@ -375,6 +387,12 @@ def validate(config: Config) -> None:
         raise ConfigError("trigger_writers must name trigger_sources")
     if bool(config.trigger_writers) != (config.shared_spool is not None):
         raise ConfigError("shared_spool and trigger_writers go together")
+    if not set(config.prompt_sources) <= set(config.trigger_sources):
+        raise ConfigError("prompt_sources must name trigger_sources")
+    if config.prompt_sources and \
+            sum(config.prompt_sources.values()) + spool.PER_HOUR + TURN_RESERVE > config.limits.turns_per_hour:
+        raise ConfigError(f"prompt_sources' caps must leave {spool.PER_HOUR} + {TURN_RESERVE} of "
+                          "limits.turns_per_hour for other turns, so they can't trip the breaker")
     if config.irc is not None and config.irc.wake_on_mention \
             and config.irc.wakes_per_hour + IRC_TURN_RESERVE > config.limits.turns_per_hour:
         raise ConfigError(f"irc wakes_per_hour must leave {IRC_TURN_RESERVE} of limits.turns_per_hour "

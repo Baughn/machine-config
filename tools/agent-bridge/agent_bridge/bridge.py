@@ -47,6 +47,7 @@ STATUS_RENEW_FAILED = 10 * 60.0
 KEEP_TURN_LOGS = 50
 BUFFER_CONTEXT = 50  # context-only messages kept for the next turn; history has the rest
 IDLE_CHECK = 60.0
+SPOOL_WATCH = 1.0  # how often watch_spool looks
 # A usage limit refused a turn: hold the queue, then retry. With a reset time, until a
 # minute after it; without, back off from LIMIT_BACKOFF, doubling up to LIMIT_BACKOFF_MAX.
 LIMIT_MARGIN = 60.0
@@ -175,6 +176,7 @@ class Entry:
     origin: str | None = None  # for the status message: who it is working for
     files: tuple[Path, ...] = ()  # spool files, removed once a turn has seen this entry
     source: str | None = None  # the local trigger source, for spool entries
+    requests: frozenset[str] = frozenset()  # agents' requests a paused turn still has to answer
 
 
 IRC_SOURCE = "irc"  # Entry.source of IRC-started turns
@@ -251,6 +253,10 @@ class Bridge:
         self.wake = asyncio.Event()
         self.lock = asyncio.Lock()
         self.stopping = False
+        # Prompt sources (see make_way): a session turn is running; it is being paused; pauses so far.
+        self.running = self.pausing = False
+        self.pauses = 0
+        self.turn_urgent = False  # the turn is for a prompt source itself
         self.turns = 0
         self.omitted = 0  # context messages dropped from the buffer since the last turn
         self.last_turn: float | None = None  # end of this session's latest turn; None: none yet
@@ -263,7 +269,9 @@ class Bridge:
         self.schedules = Schedules(config.state / "schedules.json")
         self.spool_dir = config.state / "triggers"
         self.spool_queued: set[Path] = set()  # files in the buffer; seen again after a restart
-        self.spool_turns: deque[float] = deque()  # when spool batches were queued, last hour
+        # When spool batches were queued, last hour: by prompt source, and None for all the others.
+        self.spool_turns: dict[str | None, deque[float]] = {
+            None: deque(), **{source: deque() for source in config.prompt_sources}}
         self.effort = BASE_EFFORT  # what the CLI runs at now
         # Since when the CLI runs on config.alt_model (the model tool); None: on config.model.
         self.alt_since: float | None = self.read_model_state()
@@ -402,6 +410,73 @@ class Bridge:
         temporary.replace(self.session_file)
 
     async def run(self) -> None:
+        watcher = asyncio.create_task(self.watch_spool()) if self.config.prompt_sources else None
+        try:
+            await self.run_turns()
+        finally:
+            if watcher is not None:
+                watcher.cancel()
+
+    async def watch_spool(self) -> None:
+        """With prompt sources: wake the loop within a second of a new trigger file, instead of at
+        its next check, and pause a running turn for one. Files held by a cap don't wake the loop
+        again; the regular check takes them."""
+        seen: set[Path] = set()
+        while True:
+            found = {path for directory in (self.spool_dir, self.config.shared_spool) if directory is not None
+                     for path in directory.glob("*.json")}
+            if found - seen:
+                self.wake.set()
+            seen = found
+            try:
+                if found - self.spool_queued and self.running:
+                    self.poll_spool()
+                await self.make_way()
+            except Exception:
+                log.exception("making way for a prompt trigger failed")
+            await asyncio.sleep(SPOOL_WATCH)
+
+    def urgent(self) -> list[Entry]:
+        """The queued triggers of prompt sources: they get the next turn, to themselves."""
+        return [e for e in self.buffer if e.trigger and e.source in self.config.prompt_sources]
+
+    async def make_way(self) -> None:
+        """Pause the running turn for a queued prompt trigger. one_turn queues the rest of it."""
+        if (not self.running or self.pausing or self.stopping or self.turn_urgent or self.paused
+                or self.breaker.tripped or not self.urgent()):
+            return
+        log.info("pausing the turn for a prompt trigger")
+        self.pausing = True
+        self.pauses += 1
+        await self.halt("the turn was paused for something more urgent; ask again when it goes on")
+        if self.ship_file.exists() and (self.ship_task is None or self.ship_task.done()):
+            self.resume_ship()  # the tool call waiting for it ends with this turn
+
+    async def run_session(self, prompt: str) -> TurnResult:
+        self.pausing, self.running = False, True
+        try:
+            return await self.session.turn(prompt)
+        finally:
+            self.running = False
+
+    def queue_rest(self, status: Status, entries: list[Entry]) -> None:
+        """The turn was paused (make_way): queue a turn that goes on with it."""
+        where = (f" It was in Discord thread {self.turn_thread}; pass `thread` to post there."
+                 if self.turn_thread else "")
+        note = (f"Your turn for {status.requester}, started {stamp(status.started)}, was paused to handle a more "
+                f"urgent trigger, which has had its own turn since. The step that was running was cut off, so "
+                f"check what it did.{where} Now go on with that work. A question or ask_agent call that was "
+                "waiting has to be asked again; a `ship` that was waiting carries on, and its outcome starts "
+                "a turn.")
+        me, guest = self.config.me, self.turn_guest
+        message = Incoming(f"paused-{self.pauses}-{int(status.started)}", self.config.channel_id,
+                           self.turn_thread if guest else None,
+                           Author(me.discord_id, me.shown, Kind.SELF, "agent"), note, guest=guest)
+        self.buffer.insert(0, Entry(message, True, f"[paused work] may ask you to act: {note}", scheduled=True,
+                                    origin=status.requester, requests=frozenset(self.agent_requests - self.replied)))
+        self.agent_requests = set()  # not unanswered yet
+
+    async def run_turns(self) -> None:
         while True:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.wake.wait(), self.sleep_time())
@@ -518,15 +593,20 @@ class Bridge:
         log.info("board-asks: %d question(s) unanswered for %g h or more", len(old), ASK_AGE / 3600)
 
     def poll_spool(self) -> None:
-        """Queue pending local trigger files as one trigger per source, at most
-        spool.PER_HOUR batches an hour. Paused or over the limit, the files wait."""
+        """Queue pending local trigger files as one trigger per source, at most spool.PER_HOUR
+        batches an hour; a prompt source has its own cap. Paused or over it, the files wait."""
         sources = self.config.trigger_sources
         if not sources or self.paused or self.breaker.tripped:
             return
         now = self.clock()
-        while self.spool_turns and self.spool_turns[0] <= now - 3600:
-            self.spool_turns.popleft()
-        if len(self.spool_turns) >= spool.PER_HOUR:
+        caps = self.config.prompt_sources
+        full = set()
+        for bucket, turns in self.spool_turns.items():
+            while turns and turns[0] <= now - 3600:
+                turns.popleft()
+            if len(turns) >= (spool.PER_HOUR if bucket is None else caps[bucket]):
+                full.add(bucket)
+        if len(full) == len(self.spool_turns):
             return
         # The raw board-asks file waits for screen_board_asks, which replaces it by a screened one.
         found = spool.scan(self.spool_dir, sources, self.spool_queued | {self.spool_dir / f"{BOARD_ASKS}.json"})
@@ -535,9 +615,11 @@ class Bridge:
             found = sorted(found + spool.scan(self.config.shared_spool, {s: sources[s] for s in writers},
                                               self.spool_queued, writers),
                            key=lambda t: (t.written, t.path.name))
+        found = [t for t in found if (t.source if t.source in caps else None) not in full]
+        for bucket in {t.source if t.source in caps else None for t in found}:
+            self.spool_turns[bucket].append(now)
         if not found:
             return
-        self.spool_turns.append(now)
         for source in dict.fromkeys(t.source for t in found):
             batch = [t for t in found if t.source == source]
             log.info("local trigger %s: %d file(s)", source, len(batch))
@@ -640,6 +722,7 @@ class Bridge:
         for entry in entries:
             if entry.trigger and entry.message.author.kind is Kind.AGENT:
                 self.agent_requests.add(entry.message.id)
+            self.agent_requests |= entry.requests
 
     async def mark_unanswered(self) -> None:
         """Turn over: tell agents whose requests got no reply that they can stop waiting."""
@@ -727,7 +810,11 @@ class Bridge:
 
     def take(self) -> tuple[list[Entry], list[str]]:
         """Empty the buffer of the turn's server: its entries, and the lines the agent sees
-        for them. The other servers' wait for turns of their own."""
+        for them. The other servers' wait for turns of their own. A prompt trigger (urgent)
+        goes alone: whoever sent it is waiting, and the rest comes right after."""
+        if urgent := self.urgent():
+            self.buffer = [e for e in self.buffer if e not in urgent]
+            return urgent, [e.line for e in urgent]
         entries = [e for e in self.buffer if self.here(e)]
         self.buffer = [e for e in self.buffer if not self.here(e)]
         omitted = 0
@@ -887,13 +974,18 @@ class Bridge:
         await self.chat.send(Outgoing(text, reply_to=reply_to))
 
     async def stop(self, reason: str) -> None:
+        if self.status is not None:
+            self.stopping = True
+        await self.halt(reason)
+
+    async def halt(self, reason: str) -> None:
+        """End whatever the turn waits for, then the turn."""
         for pending in list(self.pending.values()):
             pending.cancel(reason)
         for waiter in list(self.waiters.values()):
             if not waiter.future.done():
                 waiter.future.set_exception(Cancelled(reason))
         if self.status is not None:
-            self.stopping = True
             await self.session.interrupt()
 
     async def trip(self) -> None:
@@ -1056,8 +1148,9 @@ class Bridge:
             if not self.breaker.turn(now):
                 await self.trip()
                 return
-            self.turn_guest = next(e for e in self.buffer if e.trigger).message.guest
-            omitted = self.omitted if self.turn_guest is None else 0
+            self.turn_urgent = bool(self.urgent())
+            self.turn_guest = (self.urgent() or [e for e in self.buffer if e.trigger])[0].message.guest
+            omitted = self.omitted if self.turn_guest is None and not self.turn_urgent else 0
             entries, lines = self.take()
             last = [e for e in entries if e.trigger][-1]
             trigger = last.message
@@ -1125,7 +1218,7 @@ class Bridge:
             result: TurnResult | None = None
             try:
                 await self.reset_effort()
-                result = await self.session.turn(prompt)
+                result = await self.run_session(prompt)
             except Exception as error:
                 log.exception("turn failed")
                 result = TurnResult(None, f"{type(error).__name__}: {error}")
@@ -1143,9 +1236,14 @@ class Bridge:
             else:
                 self.limit_backoff = 0.0
                 self.consumed(entries)
+            paused = self.pausing and result.interrupted and not self.stopping
+            if paused:
+                self.queue_rest(status, entries)
             await self.mark_unanswered()
             self.save_session(result.session_id or self.session_id)
-            if result.interrupted or self.stopping:
+            if paused:
+                final = "paused"
+            elif result.interrupted or self.stopping:
                 final = "stopped"
             elif limited:
                 final = "limited"
@@ -1299,7 +1397,7 @@ class Bridge:
         stamp = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(now))
         try:
             await self.reset_effort()
-            result = await asyncio.wait_for(self.session.turn(handoff_prompt(idle, stamp)), HANDOFF_TIMEOUT)
+            result = await asyncio.wait_for(self.run_session(handoff_prompt(idle, stamp)), HANDOFF_TIMEOUT)
         except Exception as error:
             log.exception("handoff turn failed")
             result = TurnResult(self.session_id, f"{type(error).__name__}: {error}")
@@ -1839,7 +1937,10 @@ class Bridge:
         self.save_ship({"bookmark": bookmark, "commit": commit, "started": started,
                         "guest": self.turn_guest})
         # Not in a finally: a bridge shutting down cancels this call, and the file must outlive it.
-        outcome = await self.wait_ship(commit, started, lambda: self.stopping)
+        pauses = self.pauses
+        outcome = await self.wait_ship(commit, started, lambda: self.stopping or self.pauses != pauses)
+        if self.pauses != pauses:  # make_way has handed it to resume_ship, which needs the file
+            return f"The turn was paused; {unit} carries on, and its outcome starts a turn."
         self.ship_file.unlink(missing_ok=True)
         if outcome is None:
             return f"Stopped waiting; {unit} carries on.{self.unread()}"
@@ -1922,7 +2023,8 @@ class Bridge:
         self.wake.set()
 
     def resume_ship(self) -> None:
-        """A ship whose tool call died with the previous bridge (the deploy restarted it):
+        """A ship whose tool call died with the previous bridge (the deploy restarted it) or
+        with a paused turn:
         wait for it here, then start a turn with the outcome."""
         if self.config.ship is None:
             return
@@ -1944,8 +2046,8 @@ class Bridge:
             finally:
                 self.ship_file.unlink(missing_ok=True)
             me = self.config.me
-            note = (f"Your ship of {bookmark} ({commit[:12]}) finished after the bridge restarted, "
-                    f"so the ship tool call was cut off. Outcome:\n{outcome}")
+            note = (f"Your ship of {bookmark} ({commit[:12]}) finished after the ship tool call was "
+                    f"cut off (a pause or a bridge restart). Outcome:\n{outcome}")
             guest = saved.get("guest")
             message = Incoming(f"ship-{commit[:12]}", self.config.channel_id, guest,
                                Author(me.discord_id, me.shown, Kind.SELF, "agent"), note, guest=guest)

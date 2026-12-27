@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from agent_bridge.config import ConfigError
@@ -232,6 +234,161 @@ def test_trigger_writers_need_a_shared_spool_and_known_sources() -> None:
     config = make_config(trigger_sources=SOURCES, trigger_writers={"crash-analysis": ["mclab"]},
                          shared_spool="/x")
     assert config.trigger_writers == {"crash-analysis": ("mclab",)}
+
+
+CHAT = {"chat": "Someone is waiting for an answer.", **SOURCES}
+
+
+async def test_a_prompt_source_has_its_own_cap(tmp_path: Path) -> None:
+    h = Harness(tmp_path, trigger_sources=CHAT, prompt_sources={"chat": 2})
+    d = h.config.state / "triggers"
+    for n in range(PER_HOUR):
+        drop(d, f"c{n}.json", {"source": "crash-analysis"})
+        h.bridge.poll_spool()
+        await h.bridge.one_turn()
+    drop(d, "late.json", {"source": "crash-analysis"})
+    for n in range(2):  # the others' cap is used up; the chat still gets through
+        drop(d, f"chat{n}.json", {"source": "chat"})
+        h.bridge.poll_spool()
+        assert [e.source for e in h.bridge.buffer] == ["chat"]
+        await h.bridge.one_turn()
+    drop(d, "chat2.json", {"source": "chat"})
+    h.bridge.poll_spool()
+    assert h.bridge.buffer == [] and (d / "chat2.json").exists() and (d / "late.json").exists()
+    h.clock.now += 3601
+    h.bridge.poll_spool()
+    assert {e.source for e in h.bridge.buffer} == {"chat", "crash-analysis"}
+
+
+async def test_a_full_prompt_source_leaves_the_others_alone(tmp_path: Path) -> None:
+    h = Harness(tmp_path, trigger_sources=CHAT, prompt_sources={"chat": 1})
+    d = h.config.state / "triggers"
+    drop(d, "chat0.json", {"source": "chat"})
+    h.bridge.poll_spool()
+    await h.bridge.one_turn()
+    drop(d, "chat1.json", {"source": "chat"})
+    drop(d, "c.json", {"source": "crash-analysis"})
+    h.bridge.poll_spool()
+    assert [e.source for e in h.bridge.buffer] == ["crash-analysis"]
+
+
+@pytest.mark.parametrize("prompt", [True, False])
+async def test_only_prompt_sources_wake_an_idle_bridge(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prompt: bool) -> None:
+    monkeypatch.setattr("agent_bridge.bridge.SPOOL_WATCH", 0.01)
+    h = Harness(tmp_path, trigger_sources=CHAT, prompt_sources={"chat": 5} if prompt else {})
+    runner = asyncio.create_task(h.bridge.run())
+    try:
+        await asyncio.sleep(0.05)  # idle now, until its check in a minute
+        drop(h.config.state / "triggers", "chat.json", {"source": "chat"})
+        await asyncio.sleep(0.3)
+        assert len(h.session.prompts) == (1 if prompt else 0)
+    finally:
+        runner.cancel()
+
+
+async def eventually(true: Callable[[], bool]) -> None:
+    for _ in range(300):
+        if true():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("never happened")
+
+
+async def test_a_prompt_source_pauses_a_running_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agent_bridge.bridge.SPOOL_WATCH", 0.01)
+    h = Harness(tmp_path, trigger_sources=CHAT, prompt_sources={"chat": 5})
+    release = asyncio.Event()
+
+    async def script(session: FakeSession, prompt: str) -> TurnResult:
+        if "build the thing" in prompt or "paused work" in prompt and not release.is_set():
+            await session.interrupted.wait()
+            return TurnResult("session-1", interrupted=True)
+        return TurnResult("session-1")
+
+    h.session.script = script
+    prompts = h.session.prompts
+    runner = asyncio.create_task(h.bridge.run())
+    try:
+        await h.say(OWNER, "build the thing", mention=True)
+        await eventually(lambda: len(prompts) == 1)
+        await h.say(OWNER, "and another", mention=True)
+        # An ordinary source waits for the turn to end.
+        drop(h.config.state / "triggers", "c.json", {"source": "crash-analysis"})
+        await asyncio.sleep(0.1)
+        assert len(prompts) == 1
+        chat = drop(h.config.state / "triggers", "chat.json", {"source": "chat"})
+        await eventually(lambda: len(prompts) == 3)
+        assert "local trigger chat" in prompts[1] and "another" not in prompts[1] and not chat.exists()
+        assert "crash-analysis" not in prompts[1]
+        assert "[paused work]" in prompts[2] and "and another" in prompts[2] and "crash-analysis" in prompts[2]
+        # The rest can be paused again.
+        release.set()
+        drop(h.config.state / "triggers", "chat2.json", {"source": "chat"})
+        await eventually(lambda: len(prompts) == 5)
+        assert "local trigger chat" in prompts[3] and "[paused work]" in prompts[4]
+        await eventually(lambda: h.bridge.status is None)
+        assert sum(edits[-1].startswith("⏸") for edits in h.chat.edits.values()) == 2
+    finally:
+        runner.cancel()
+
+
+async def test_a_prompt_turn_is_not_paused_by_the_next_message(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("agent_bridge.bridge.SPOOL_WATCH", 0.01)
+    h = Harness(tmp_path, trigger_sources=CHAT, prompt_sources={"chat": 5})
+    release = asyncio.Event()
+
+    async def script(session: FakeSession, prompt: str) -> TurnResult:
+        await release.wait()
+        return TurnResult("session-1", interrupted=session.interrupted.is_set())
+
+    h.session.script = script
+    runner = asyncio.create_task(h.bridge.run())
+    try:
+        drop(h.config.state / "triggers", "chat1.json", {"source": "chat"})
+        await eventually(lambda: len(h.session.prompts) == 1)
+        drop(h.config.state / "triggers", "chat2.json", {"source": "chat"})
+        await asyncio.sleep(0.1)
+        assert not h.session.interrupted.is_set()
+        release.set()
+        await eventually(lambda: len(h.session.prompts) == 2)
+    finally:
+        runner.cancel()
+
+
+async def test_a_paused_turn_keeps_an_agents_request(tmp_path: Path) -> None:
+    h = Harness(tmp_path, trigger_sources=CHAT, prompt_sources={"chat": 5})
+
+    async def script(session: FakeSession, prompt: str) -> TurnResult:
+        if len(session.prompts) > 1:
+            return TurnResult("session-1")
+        h.bridge.agent_requests.add("55")
+        drop(h.config.state / "triggers", "chat.json", {"source": "chat"})
+        h.bridge.poll_spool()
+        await h.bridge.make_way()
+        return TurnResult("session-1", interrupted=session.interrupted.is_set())
+
+    h.session.script = script
+    await h.say(OWNER, "go", mention=True)
+    marked: list[set[str]] = []
+    original = h.bridge.mark_unanswered
+
+    async def mark() -> None:
+        marked.append(set(h.bridge.agent_requests))
+        await original()
+
+    h.bridge.mark_unanswered = mark  # type: ignore[method-assign]
+    for _ in range(3):
+        await h.bridge.one_turn()
+    assert marked == [set(), set(), {"55"}]
+
+
+def test_prompt_sources_are_validated() -> None:
+    for bad in ({"other": 5}, {"chat": 0}, {"chat": True}, {"chat": 60}, ["chat"]):
+        with pytest.raises(ConfigError):
+            make_config(trigger_sources=CHAT, prompt_sources=bad)
+    assert make_config(trigger_sources=CHAT, prompt_sources={"chat": 30}).prompt_sources == {"chat": 30}
 
 
 ASKS_SOURCES = {"board-asks": "Answer the board questions in the note."}
