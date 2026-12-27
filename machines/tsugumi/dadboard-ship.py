@@ -7,28 +7,41 @@ using the root-owned personal fine-grained GitHub PAT, and immediately signs & p
 any updated `web/app/` bundle straight to Dad's wall tablet.
 
 Until he approves, the commit is untrusted: its web tests run as a throwaway user
-without network or secrets (SANDBOX).
+without network or secrets (SANDBOX), and its Android app is compiled in Nix's sandbox.
+
+A new version of the Android app gets a second approval of its own. Only then is it signed
+and put where the supervisor app on the tablet looks for updates. A commit that is already
+on main can be shipped again to repeat that question.
 """
 
 import fcntl
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import pwd
 import re
+import shutil
 import stat as stat_module
 import subprocess
 import sys
+import tempfile
 import time
+from typing import NamedTuple
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import zipfile
 
 GIT = "@git@"
 NODE = "@node@"
 SYSTEMD_RUN = "@systemdRun@"
 DADBOARD_SERVER = "@dadboardServer@"
+NIX_BUILD = "@nixBuild@"
+APK_EXPR = "@apkExpr@"
+BUILD_TOOLS = "@buildTools@"
 ORIGIN_URL = "https://github.com/Baughn/dadboard.git"
 BUNDLE = Path("@bundle@")
 DB_PATH = Path("/var/lib/dadboard/dadboard.sqlite")
@@ -40,6 +53,12 @@ WEBHOOK = CREDENTIALS / "webhook"
 TOKEN = CREDENTIALS / "discord-token"
 GH_PAT = CREDENTIALS / "gh-pat"
 BUNDLE_KEY = CREDENTIALS / "bundle-key"
+APK_KEYSTORE = CREDENTIALS / "apk-keystore"
+APK_KEYSTORE_PASS = CREDENTIALS / "apk-keystore-pass"
+APK_SETTINGS = CREDENTIALS / "apk-config"
+APK_PACKAGE = "info.brage.dadboard"
+APK_CONFIG_NAME = "assets/config.json"
+APK_PUBLISHED = STATE / "apk-published"  # the newest version offered to the tablet
 
 API = "https://discord.com/api/v10"
 USER_AGENT = "dadboard-ship (https://github.com/Baughn/dadboard, 1)"
@@ -76,6 +95,12 @@ SANDBOX = [
 
 class Refused(Exception):
     pass
+
+
+class Apk(NamedTuple):
+    path: Path
+    version: int
+    sha256: str
 
 
 def git(repo, *args, check=True, env=None):
@@ -205,8 +230,6 @@ def prepare(repo, commit):
     if git(repo, "cat-file", "-e", f"{commit}^{{commit}}", check=False).returncode != 0:
         raise Refused(f"{commit} is not in Fixer's bundle; run agent-publish")
     main_ref = git(repo, "rev-parse", "origin/main").stdout.strip()
-    if main_ref == commit:
-        raise Refused("that commit is already origin/main")
     if git(repo, "merge-base", "--is-ancestor", "origin/main", commit, check=False).returncode != 0:
         raise Refused("commit does not fast-forward origin/main; rebase onto main@origin first")
     log = git(repo, "log", "--format=%h %s", f"origin/main..{commit}").stdout.strip()
@@ -265,20 +288,117 @@ def sync_and_push_ota(repo, out):
     return "web bundle unchanged"
 
 
+def build_apk(repo, commit):
+    """Compile the unsigned app in Nix's sandbox: it runs the commit's own build scripts."""
+    source = STATE / "source.tar"
+    git(repo, "archive", "--format=tar", "--prefix=source/", "-o", str(source), commit)
+    res = subprocess.run(
+        [NIX_BUILD, APK_EXPR, "--arg", "src", str(source), "--no-out-link"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        env={"NIX_REMOTE": "daemon", "HOME": "/tmp", "PATH": os.environ.get("PATH", "")},
+    )
+    if res.returncode != 0:
+        raise Refused(f"the Android app doesn't build:\n{res.stderr[-1200:]}")
+    return inspect_apk(Path(res.stdout.strip()))
+
+
+def inspect_apk(built):
+    badging = (built / "badging").read_text(errors="replace")
+    match = re.match(r"package: name='([^']*)' versionCode='([1-9][0-9]{0,8})' ", badging)
+    if match is None or match[1] != APK_PACKAGE:
+        raise Refused(f"the Android app isn't {APK_PACKAGE} with a version code")
+    # Android lets a debuggable app be downgraded, and adb read its data.
+    if re.search(r"^(application-debuggable|testOnly)", badging, re.M):
+        raise Refused("the Android app is a debug or test-only build")
+    path = built / "dadboard-unsigned.apk"
+    return Apk(path, int(match[2]), hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def published_version():
+    try:
+        return int(APK_PUBLISHED.read_text())
+    except FileNotFoundError:
+        return 0
+
+
+def publish_apk(apk):
+    """Add the settings, sign, and put the app where dadboard.service serves it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        merged, aligned = Path(tmp) / "merged.apk", Path(tmp) / "aligned.apk"
+        data = apk.path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != apk.sha256:
+            raise RuntimeError("the app changed after it was approved")
+        with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(merged, "w") as target:
+            for entry in source.infolist():
+                if entry.filename != APK_CONFIG_NAME:  # the build's placeholder
+                    target.writestr(entry, source.read(entry))
+            target.writestr(APK_CONFIG_NAME, APK_SETTINGS.read_bytes())
+        for command in (
+            [f"{BUILD_TOOLS}/zipalign", "-P", "16", "4", str(merged), str(aligned)],
+            [f"{BUILD_TOOLS}/apksigner", "sign", "--ks", str(APK_KEYSTORE), "--ks-key-alias", "dadboard",
+             "--ks-pass", f"file:{APK_KEYSTORE_PASS}", str(aligned)],
+            [f"{BUILD_TOOLS}/apksigner", "verify", str(aligned)],
+        ):
+            res = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace")
+            if res.returncode != 0:
+                raise RuntimeError(f"{Path(command[0]).name} failed: {res.stderr.strip()[-600:]}")
+        folder = DB_PATH.parent / "apk"
+        folder.mkdir(mode=0o755, exist_ok=True)
+        partial = folder / f".{apk.version}.partial"
+        partial.unlink(missing_ok=True)
+        shutil.copyfile(aligned, partial)
+        partial.rename(folder / f"{apk.version}.apk")
+    APK_PUBLISHED.write_text(f"{apk.version}\n")
+
+
+def offer_apk(commit, apk, out):
+    """The app has no automatic rollback, so installing it takes an approval of its own."""
+    if apk.version <= published_version():
+        return f"The Android app was not offered: version {apk.version} is not newer than the published one."
+    if not APK_KEYSTORE.exists():
+        return "The Android app builds, but its signing key isn't set up, so it can't be published."
+    msg_id = post("\n".join([
+        f"<@{OWNER}> 📱 **Install Android app version {apk.version} on Dad's tablet?**",
+        f"commit `{commit}`, unsigned APK sha256 `{apk.sha256}`",
+        "This replaces the dashboard app itself, and there is no automatic rollback.",
+        f"React {APPROVE} to sign and publish it (the tablet installs it at its next check), {REFUSE} to leave the tablet as it is.",
+    ]))
+    print(f"APK approval message {msg_id} posted; waiting for owner", file=out, flush=True)
+    if await_verdict(msg_id, webhook_id(webhook_url())) != APPROVE:
+        return f"Android app version {apk.version} was not approved; the tablet keeps the one it has."
+    publish_apk(apk)
+    print(f"published app version {apk.version}", file=out, flush=True)
+    return f"Android app version {apk.version} is signed and published."
+
+
 def ship(commit, out):
     repo = STATE / "dadboard"
     log, stat, diff, changed = prepare(repo, commit)
+    if commit == git(repo, "rev-parse", "origin/main").stdout.strip():
+        # Already pushed: only an app that wasn't approved or published yet is left to offer.
+        apk = build_apk(repo, commit)
+        if apk.version <= published_version():
+            raise Refused("that commit is already origin/main, and it has no newer Android app")
+        post(f"`{commit[:12]}`: {offer_apk(commit, apk, out)}")
+        return
     # core.symlinks=false: root packs web/app, so a link there must not reach other files.
     git(repo, "-c", "core.symlinks=false", "checkout", "--detach", "--force", commit)
     run_web_tests(repo)
 
     needs_server_deploy = any(p.startswith("server/") for p in changed)
     has_web_change = any(p.startswith("web/app/") for p in changed)
+    has_app_change = any(p.startswith(("android/", "web/factory/")) for p in changed)
+    apk = build_apk(repo, commit) if has_app_change else None
     action_note = "push to `Baughn/dadboard` `main`"
     if has_web_change:
         action_note += " + OTA-push `web/app/` to Dad's tablet"
     if needs_server_deploy:
         action_note += " *(the server change goes live once Saya updates the `dadboard` input in machine-config)*"
+
+    if apk is not None:
+        action_note += f" *(the Android app builds, version {apk.version}; installing it is asked separately)*"
 
     hook = webhook_id(webhook_url())
     prompt = "\n".join([
@@ -310,6 +430,8 @@ def ship(commit, out):
     ota_note = sync_and_push_ota(repo, out) if has_web_change else "no web/app changes"
     extra = " (The server change is not live yet: ask Saya to update the `dadboard` input.)" if needs_server_deploy else ""
     post(f"✅ Shipped `{commit[:12]}` to `main` — {ota_note}.{extra}")
+    if apk is not None:
+        post(f"`{commit[:12]}`: {offer_apk(commit, apk, out)}")
 
 
 def main(argv):

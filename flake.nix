@@ -178,6 +178,10 @@
   rec {
     packages.x86_64-linux = rustPackages // {
       agent-bridge = pkgs.callPackage ./tools/agent-bridge { };
+      dadboard-apk = (import nixpkgs {
+        inherit system;
+        config = { allowUnfree = true; android_sdk.accept_license = true; };
+      }).callPackage ./tools/dadboard-apk { src = dadboard; };
       all-systems =
         pkgs.linkFarm "all-systems"
           (builtins.map

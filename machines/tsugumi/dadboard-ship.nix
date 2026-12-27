@@ -3,6 +3,10 @@
 # and immediately signs + OTA-pushes web/app updates to Dad's wall tablet after
 # Svein's ✅ reaction in the private Discord channel.
 #
+# A new version of the Android app is compiled without secrets (tools/dadboard-apk) and, after
+# a separate ✅, signed and published to /var/lib/dadboard/apk for the tablet's supervisor app.
+# Until its 3 secrets (dadboard-apk-*.age) exist, the app is only compiled.
+#
 # Inert until the 3 secrets exist:
 #   secrets/agent-dadboard-discord.age
 #   secrets/agent-dadboard-gh-pat.age
@@ -14,6 +18,28 @@ let
   discordToken = ../../secrets/agent-dadboard-discord.age;
   ghPat = ../../secrets/agent-dadboard-gh-pat.age;
   shipWebhook = ../../secrets/dadboard-ship-webhook.age;
+  apkSecrets = {
+    apk-config = ../../secrets/dadboard-apk-config.json.age;
+    apk-keystore = ../../secrets/dadboard-apk-keystore.jks.age;
+    apk-keystore-pass = ../../secrets/dadboard-apk-keystore-pass.age;
+  };
+  apkReady = lib.all builtins.pathExists (lib.attrValues apkSecrets);
+  # The system's own nixpkgs, so the expression below stays valid as long as the system does.
+  nixpkgsSource =
+    if config.nixpkgs.flake.source != null then config.nixpkgs.flake.source else pkgs.path;
+  androidPkgs = import pkgs.path {
+    inherit (pkgs.stdenv.hostPlatform) system;
+    config = { allowUnfree = true; android_sdk.accept_license = true; };
+  };
+  buildTools = (androidPkgs.callPackage ../../tools/dadboard-apk { src = dadboard; }).buildTools;
+  apkExpr = pkgs.writeText "dadboard-apk.nix" ''
+    { src }:
+    (import ${nixpkgsSource} {
+      system = "${pkgs.stdenv.hostPlatform.system}";
+      config = { allowUnfree = true; android_sdk.accept_license = true; };
+      overlays = [ ];
+    }).callPackage ${../../tools/dadboard-apk} { inherit src; }
+  '';
   ready = builtins.pathExists discordToken
     && builtins.pathExists ghPat
     && builtins.pathExists shipWebhook;
@@ -21,11 +47,13 @@ let
   ship = pkgs.writeScriptBin "dadboard-ship" (
     "#!${pkgs.python3}/bin/python3 -I\n"
     + builtins.replaceStrings
-      [ "@git@" "@node@" "@systemdRun@" "@dadboardServer@" "@bundle@" "@owner@" "@channel@" ]
+      [ "@git@" "@node@" "@systemdRun@" "@dadboardServer@" "@bundle@" "@owner@" "@channel@"
+        "@nixBuild@" "@apkExpr@" "@buildTools@" ]
       [ "${pkgs.git}/bin/git" "${pkgs.nodejs_24}/bin/node" "${pkgs.systemd}/bin/systemd-run" "${dadboardPkg}/bin/dadboard-server"
         "/var/lib/fixer/outbox/dadboard.bundle"
         roster.humans.baughn.discordId
-        family.channelId ]
+        family.channelId
+        "${config.nix.package}/bin/nix-build" "${apkExpr}" buildTools ]
       (builtins.readFile ./dadboard-ship.py)
   );
 in
@@ -41,13 +69,15 @@ lib.mkIf ready {
       owner = "root";
       mode = "0400";
     };
-  };
+  } // lib.optionalAttrs apkReady (lib.mapAttrs'
+    (name: file: lib.nameValuePair "dadboard-${name}" { inherit file; owner = "root"; mode = "0400"; })
+    apkSecrets);
 
   systemd.services."dadboard-ship@" = {
     description = "Push and OTA-publish Dadboard commit %i after Svein approves";
     restartIfChanged = false;
     stopIfChanged = false;
-    path = [ pkgs.coreutils pkgs.git pkgs.nodejs_24 ];
+    path = [ pkgs.coreutils pkgs.git pkgs.nodejs_24 pkgs.jdk17_headless ];
     environment.SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
     serviceConfig = {
       Type = "oneshot";
@@ -61,8 +91,9 @@ lib.mkIf ready {
         "discord-token:${config.age.secrets."agent-dadboard-discord".path}"
         "gh-pat:${config.age.secrets."agent-dadboard-gh-pat".path}"
         "bundle-key:${config.age.secrets."dadboard-bundle-signing-key.pem".path}"
-      ];
-      TimeoutStartSec = "75min";
+      ] ++ lib.optionals apkReady
+        (map (name: "${name}:${config.age.secrets."dadboard-${name}".path}") (lib.attrNames apkSecrets));
+      TimeoutStartSec = "150min"; # two approvals of up to an hour, and a build
       # Root, working in folders others control: whatever a link there points at stays read-only.
       ProtectSystem = "strict";
       ReadWritePaths = [ "/var/lib/dadboard" ];

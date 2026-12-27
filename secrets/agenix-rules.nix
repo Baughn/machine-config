@@ -63,4 +63,7 @@ in
   "agent-dadboard-discord.age".publicKeys = [ svein sveinKaho tsugumi ];
   "agent-dadboard-gh-pat.age".publicKeys = [ svein sveinKaho tsugumi ];
   "dadboard-ship-webhook.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "dadboard-apk-config.json.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "dadboard-apk-keystore.jks.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "dadboard-apk-keystore-pass.age".publicKeys = [ svein sveinKaho tsugumi ];
 }
