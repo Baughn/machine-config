@@ -55,8 +55,6 @@ LIMIT_BACKOFF = 300.0
 LIMIT_BACKOFF_MAX = 3600.0
 LIMIT_RETRY_NOTE = ("(A usage limit cut off your last turn on the messages below; this is the retry. "
                     "Check what you already did before redoing it.)")
-# Exit status asking systemd for a restart onto a newly deployed bridge (agent-channel.nix).
-RESTART_EXIT = 75
 HANDOFF_TIMEOUT = 600.0
 HANDOFF_RETRY = 3600.0
 HANDOFF_LIMIT = 8192

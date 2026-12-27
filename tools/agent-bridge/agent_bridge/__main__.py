@@ -27,7 +27,7 @@ def load_config(args: argparse.Namespace) -> Config:
 
 
 def run(config: Config) -> None:
-    from .bridge import RESTART_EXIT, Bridge
+    from .bridge import Bridge
     from .discord_io import DiscordChat
     from .prompt import system_prompt
     from .session import AgentSession, SdkSession
@@ -86,8 +86,7 @@ def run(config: Config) -> None:
     chat.client.run(discord_token, log_handler=None)
     if chat.failed:
         sys.exit(1)
-    if chat.bridge.restart_requested:
-        sys.exit(RESTART_EXIT)
+    # Otherwise exit 0, also to restart onto a newly deployed bridge: systemd always restarts it.
 
 
 def selftest(config: Config) -> None:

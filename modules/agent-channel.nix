@@ -548,11 +548,10 @@ in
           ++ lib.optional (!isAgy i) "claude-token:${i.claudeTokenFile}"
           ++ lib.optional (i.board != null && i.board.tokenFile != null) "board-token:${i.board.tokenFile}";
         UMask = "0077";
-        Restart = "on-failure";
-        # Exit status 75: the bridge restarting itself onto a new deploy (below). Quick,
-        # while repeated failures back off to a minute.
-        SuccessExitStatus = "75";
-        RestartForceExitStatus = "75";
+        # Also after exit status 0, the bridge restarting itself onto a new deploy (below). With
+        # any other status, a deploy that sees it waiting to restart reports it as failed, and stops.
+        # Quick, while repeated failures back off to a minute.
+        Restart = "always";
         RestartSec = "2s";
         RestartSteps = 5;
         RestartMaxDelaySec = "60s";
