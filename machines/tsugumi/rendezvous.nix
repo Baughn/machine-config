@@ -57,6 +57,9 @@ in
         ProtectSystem = "strict";
         ProtectHome = true;
         NoNewPrivileges = true;
+        # No swap: past the limit it would fill that instead of being killed and restarted.
+        MemoryMax = "2G";
+        MemorySwapMax = 0;
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" ];
       };
       environment.RUST_LOG = "debug";

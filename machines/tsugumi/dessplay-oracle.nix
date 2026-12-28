@@ -55,6 +55,9 @@ in
         ProtectSystem = "strict";
         ProtectHome = true;
         NoNewPrivileges = true;
+        # No swap: past the limit it would fill that instead of being killed and restarted.
+        MemoryMax = "2G";
+        MemorySwapMax = 0;
         # AF_UNIX/AF_NETLINK for name resolution (api.anthropic.com).
         RestrictAddressFamilies = [ "AF_INET" "AF_INET6" "AF_UNIX" "AF_NETLINK" ];
       };
