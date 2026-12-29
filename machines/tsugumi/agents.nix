@@ -71,7 +71,7 @@ let
     promptFile = labPrompt lab role;
     board.socket = "/run/agent-board/api.sock";
     # /srv/neon-work: Neon's clones, to pull its branches from (agent-neon.nix).
-    extraDirs = [ lab.mounts lab.handover lab.outboxDir "/srv/lab-git" mergeHandover "/srv/neon-work" ] ++ extraDirs;
+    extraDirs = [ lab.mounts lab.handover lab.outboxDir "/srv/lab-git" mergeHandover "/srv/neon-work" "/var/lib/bugcatcher" ] ++ extraDirs;
     rcon.root = lab.mounts;
     # Any console command on its clones, without an approver or the classifier (Baughn,
     # msg 1558472455818055812: "Nothing there they couldn't do from the filesystem already").
@@ -161,6 +161,9 @@ in
   # setgid keeps new repos in the group; git init --shared=group sets the modes,
   # as other umasks may be stricter.
   users.groups.lab-agents.members = [ labs.main.user labs.assistant.user ];
+
+  # Bug reports from our mods (bugcatcher.nix), read-only.
+  users.groups.bugreports.members = [ labs.main.user labs.assistant.user ];
 
   # towers.brage.info (static-web.nix): the lab's browser build of the Stasis Delvers tower
   # generator, public (Baughn, msg 1559296753629663233). caddy-static reads it as "other",

@@ -1,0 +1,15 @@
+[package]
+name = "bugcatcher"
+version = "0.1.0"
+edition = "2021"
+
+# Kept few on purpose (Baughn, msg 1587488749116334265): anyone on the internet talks to this.
+[dependencies]
+httparse = "1"
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

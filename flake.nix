@@ -54,6 +54,7 @@
     rustManifestPaths = [
       "tools/agent-board/Cargo.toml"
       "tools/aniwatch/Cargo.toml"
+      "tools/bugcatcher/Cargo.toml"
       "tools/easel/Cargo.toml"
       "tools/game-watcher/Cargo.toml"
       "tools/irc-tool/Cargo.toml"
@@ -90,6 +91,7 @@
     rustPackages = {
       agent-board = pkgs.callPackage ./tools/agent-board { };
       aniwatch = pkgs.callPackage ./tools/aniwatch { };
+      bugcatcher = pkgs.callPackage ./tools/bugcatcher { };
       easel = pkgs.callPackage ./tools/easel { };
       game-watcher = pkgs.mkCranePackage {
         pname = "game-watcher";
@@ -231,6 +233,7 @@
         pkgs = import nixpkgs { inherit system; overlays = [ craneOverlay ]; };
       };
       agent-board-vm = import ./tests/agent-board-vm.nix { inherit pkgs; };
+      bugcatcher-vm = import ./tests/bugcatcher-vm.nix { inherit pkgs; };
       agent-channel-vm = import ./tests/agent-channel-vm.nix {
         # The bridge's CLI, claude-code, is unfree.
         pkgs = import nixpkgs { inherit system; config.allowUnfree = true; overlays = [ craneOverlay ]; };

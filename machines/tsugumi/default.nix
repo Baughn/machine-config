@@ -55,6 +55,7 @@ in
     ./victron-monitor.nix
     ./saya-agent.nix
     ./agent-board.nix
+    ./bugcatcher.nix
     ./lab-merge.nix
     ./agent-board-discord.nix
     ./agent-board-saya.nix
@@ -169,6 +170,7 @@ in
 
   # Outside every zrepl job below, so expired files free their space.
   me.agentBoard.filesDataset = "stash/agent-board-files";
+  me.bugcatcher.dataset = "stash/bugcatcher";
 
   ## ZFS replication with zrepl
   services.zrepl = {

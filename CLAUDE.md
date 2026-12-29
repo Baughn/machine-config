@@ -148,7 +148,7 @@ lib/
   pasta-network.nix        # a fenced network namespace for one user's units (the labs, lab-merge)
   mk-crane-package.nix     # crane wrapper behind pkgs.mkCranePackage
   stationeers-access.nix   # punch access spec for the Stationeers server on saya
-tools/                     # Rust crates: agent-board, aniwatch, easel, game-watcher, irc-tool,
+tools/                     # Rust crates: agent-board, aniwatch, bugcatcher, easel, game-watcher, irc-tool,
                            # magic-reboot, nix-build-balancer, nix-deploy, rolebot, victron-monitor;
                            # plus agent-bridge (Python)
   easel/                   # painting CLI for Claude; skill/ is installed to ~/.claude/skills/easel
