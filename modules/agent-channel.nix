@@ -291,6 +291,16 @@ let
           date is appended). The turn's status message and default posts go there.
         '';
       };
+      backgroundThread = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "Fixer: background work";
+        description = ''
+          Title of one lasting Discord thread for the status messages of turns nobody in the
+          channel asked for (triggers and the agent's own schedules). The bridge opens it once.
+          The turn's posts, questions and approvals still go to the channel.
+        '';
+      };
       triggerTimers = lib.mkOption {
         type = lib.types.attrsOf lib.types.str;
         default = { };
@@ -393,6 +403,7 @@ let
     trigger_sources = i.triggerSources;
     unattended_sources = i.unattendedTriggers;
     thread_sources = i.triggerThreads;
+    background_thread = i.backgroundThread;
     trigger_writers = i.triggerWriters;
     prompt_sources = i.promptTriggers;
     shared_spool = if i.triggerWriters == { } then null else "/var/lib/agent-triggers/${name}";

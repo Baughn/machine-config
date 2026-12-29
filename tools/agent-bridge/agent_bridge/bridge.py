@@ -233,6 +233,7 @@ class Bridge:
         self.status_id: str | None = None
         self.status_where = Outgoing("")  # where status_id went: its reply_to and thread
         self.status_since = 0.0  # when status_id was sent
+        self.status_apart = False  # status_id is in the background thread, away from the turn's posts
         self.last_log: list[str] = []
         self.last_error: str | None = None  # why the last turn failed
         self.session_id: str | None = None
@@ -632,6 +633,29 @@ class Bridge:
         except ChatError as error:
             log.warning("could not open a thread for the %s trigger: %s", source, error)
             return None
+
+    @property
+    def background_file(self) -> Path:
+        return self.config.state / "background-thread.json"
+
+    async def background_thread(self, entries: list[Entry]) -> str | None:
+        """Where the status message of a turn nobody in the channel asked for goes, if not with
+        the turn's posts: one lasting thread, made once and kept (config.background_thread)."""
+        title = self.config.background_thread
+        if title is None or self.turn_guest is not None or not all(e.scheduled for e in entries if e.trigger):
+            return None
+        with contextlib.suppress(FileNotFoundError, ValueError, KeyError, TypeError):
+            saved = json.loads(self.background_file.read_text())
+            if saved["title"] == title:
+                return str(saved["thread"])
+        try:
+            thread = await self.chat.send(Outgoing(f"**{title}**: what {self.config.me.shown} does on its own "
+                                                   "shows up in this thread.", new_thread=title, thread=None))
+        except ChatError as error:
+            log.warning("could not open the background thread: %s", error)
+            return None
+        self.background_file.write_text(json.dumps({"thread": thread, "title": title}))
+        return thread
 
     def taken(self, entries: list[Entry]) -> None:
         """The current turn has these entries: note the agents' requests among them."""
@@ -1088,7 +1112,9 @@ class Bridge:
                 opened = await self.open_turn_thread(entries, now)
                 if opened is not None:
                     self.turn_thread, thread_name = opened
-                self.status_where = Outgoing("", reply_to=reply_to, thread=self.turn_thread, stop_button=True)
+                self.status_apart = opened is None and (thread := await self.background_thread(entries)) is not None
+                self.status_where = Outgoing("", reply_to=reply_to, stop_button=True,
+                                             thread=thread if self.status_apart else self.turn_thread)
                 try:
                     self.status_id = await self.chat.send(replace(self.status_where, content=status.render(now)))
                 except ChatError as error:
@@ -1101,8 +1127,10 @@ class Bridge:
                         self.consumed(entries)
                         return
                     # E.g. the thread was deleted: work on, visibly, from the main channel.
-                    log.warning("status message in thread %s: %s", self.turn_thread, error)
-                    self.turn_thread = None
+                    log.warning("status message in thread %s: %s", self.status_where.thread, error)
+                    if self.status_apart:
+                        self.background_file.unlink(missing_ok=True)  # the next such turn makes a new one
+                    self.turn_thread, self.status_apart = None, False
                     self.status_where = Outgoing("", thread=MAIN, stop_button=True)
                     self.status_id = await self.chat.send(replace(self.status_where, content=status.render(now)))
                 self.status_since = now
@@ -1530,7 +1558,8 @@ class Bridge:
             return Permission(False, "Not in your permissions, and nobody can be asked. "
                                      "Note what you needed under setup requests in your report.")
         loop = asyncio.get_running_loop()
-        reply_to = self.status_id
+        # Approvers must see it: never in the background thread, where nobody is notified.
+        reply_to = None if self.status_apart else self.status_id
         if name == "AskUserQuestion":
             try:
                 questions = approval.validate_questions(tool_input)

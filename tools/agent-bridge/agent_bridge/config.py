@@ -150,6 +150,8 @@ class Config:
     unattended_sources: tuple[str, ...] = ()
     # Sources whose turns get a Discord thread of their own: name -> title (the date is added).
     thread_sources: dict[str, str] = field(default_factory=dict)
+    # Title of one lasting thread for the status messages of turns nobody in the channel asked for.
+    background_thread: str | None = None
     # A spool other users may write to: source -> the users who may fire it there (spool.py).
     shared_spool: Path | None = None
     trigger_writers: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -316,6 +318,7 @@ def parse(data: dict[str, Any], state: Path) -> Config:
         trigger_sources=_sources(data.get("trigger_sources", {})),
         unattended_sources=_strings(data, "unattended_sources"),
         thread_sources=_titles(data.get("thread_sources", {})),
+        background_thread=data.get("background_thread") or None,
         shared_spool=Path(data["shared_spool"]) if data.get("shared_spool") else None,
         trigger_writers=_writers(data.get("trigger_writers", {})),
         prompt_sources=_caps(data.get("prompt_sources", {})),

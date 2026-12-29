@@ -100,6 +100,8 @@ lib.mkIf enabled {
     # The server, when mail arrives or Dad writes on the tablet (dadboard.nix).
     triggerWriters = { new-emails = [ "dadboard" ]; tablet-chat = [ "dadboard" ]; };
     promptTriggers.tablet-chat = 30; # he is waiting: it goes before other work (Baughn, msg 1586771363316764814)
+    # The channel is for people: only what Fixer posts, and turns they asked for, show up there.
+    backgroundThread = "Fixer: background work";
     ship = lib.mkIf shipReady {
       unit = "dadboard-ship";
       inherit repo;

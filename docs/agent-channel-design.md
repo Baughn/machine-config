@@ -274,7 +274,10 @@ can approve: the bridge refuses every permission request and question in such
 a turn, telling the agent to ask Baughn later. A batch that also holds someone's
 message is an ordinary turn. `triggerThreads` gives a source's turns a
 Discord thread of their own ("<title> <date>"), opened by the bridge before the
-status message, which goes there.
+status message, which goes there. With `backgroundThread`, the status messages of
+turns nobody in the channel asked for (triggers, schedules) go to one lasting thread
+instead (its id is in `<state>/background-thread.json`), while their posts, questions
+and approvals stay in the channel.
 
 **Web search.** Claude Code's `WebSearch` (run on Anthropic's side) is in
 every identity's `allow` list; `WebFetch` is left to the permission mode.

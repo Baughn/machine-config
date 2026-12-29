@@ -15,6 +15,7 @@ from agent_bridge.spool import FILE_LIMIT, PER_HOUR, scan
 
 import pytest
 
+from agent_bridge.render import MAIN, ChatError, Outgoing
 from agent_bridge.session import TurnResult
 from conftest import OWNER, FakeSession, Harness, config_data, make_config, message
 
@@ -472,3 +473,67 @@ async def test_many_old_questions_are_cut_to_fit_the_note(tmp_path: Path) -> Non
     await h.bridge.screen_board_asks()
     data = json.loads((h.config.state / "triggers" / "board-asks-screened.json").read_text())
     assert len(data["note"]) < 2000 and "more (board_search" in data["note"]
+
+
+async def test_background_turns_show_their_status_in_one_thread(tmp_path: Path) -> None:
+    h = Harness(tmp_path, trigger_sources=SOURCES, background_thread="Background work")
+    d = h.config.state / "triggers"
+
+    def statuses() -> list[Outgoing]:
+        return [m for m in h.chat.sent.values() if "working for" in m.content]
+
+    async def triggered(name: str) -> None:
+        drop(d, name, {"source": "crash-analysis"})
+        h.bridge.poll_spool()
+        await h.bridge.one_turn()
+
+    async def asks(session: FakeSession, prompt: str) -> TurnResult:
+        asking = asyncio.create_task(session.bridge.permission("Bash", {"command": "git push"}, None))
+        while not h.chat.approvals:
+            await asyncio.sleep(0)
+        asking.cancel()
+        return TurnResult("session-1")
+
+    silent, h.session.script = h.session.script, asks
+    await triggered("a.json")
+    h.session.script = silent
+    [opener_id] = [i for i, m in h.chat.sent.items() if m.new_thread]
+    assert h.chat.sent[opener_id].new_thread == "Background work"
+    assert [m.thread for m in statuses()] == [opener_id]
+    # The turn itself stays in the channel: its posts by default, and what an approver must see.
+    assert opener_id not in h.session.prompts[0]
+    approval = h.chat.sent[h.chat.approvals[0]]
+    assert approval.thread is None and approval.reply_to is None
+
+    # The same thread again, also after a restart; someone's request shows in the channel.
+    await triggered("b.json")
+    asked = await h.say(OWNER, "a question", mention=True)
+    await h.bridge.one_turn()
+    assert [m.thread for m in statuses()] == [opener_id, opener_id, None]
+    assert statuses()[-1].reply_to == asked.id
+    again = Harness(tmp_path, trigger_sources=SOURCES, background_thread="Background work")
+    drop(d, "c.json", {"source": "crash-analysis"})
+    again.bridge.poll_spool()
+    await again.bridge.one_turn()
+    assert [m.thread for m in again.chat.sent.values()] == [opener_id]
+
+
+async def test_a_deleted_background_thread_is_made_again(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    h = Harness(tmp_path, trigger_sources=SOURCES, background_thread="Background work")
+    h.bridge.background_file.write_text(json.dumps({"thread": "gone", "title": "Background work"}))
+    send = h.chat.send
+
+    async def no_such_thread(message: Outgoing) -> str:
+        if message.thread == "gone":
+            raise ChatError("there is no thread gone")
+        return await send(message)
+
+    monkeypatch.setattr(h.chat, "send", no_such_thread)
+    for name in ("a.json", "b.json"):
+        drop(h.config.state / "triggers", name, {"source": "crash-analysis"})
+        h.bridge.poll_spool()
+        await h.bridge.one_turn()
+    first, opener, second = h.chat.sent.values()
+    assert first.thread == MAIN and opener.new_thread == "Background work"
+    assert second.thread == next(i for i, m in h.chat.sent.items() if m is opener)
