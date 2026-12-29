@@ -37,9 +37,10 @@ report, 16 uploads at once, 1000 reports and 1 GB a day, 10,000 reports and 10 G
 limits are reached new reports are refused, never others' deleted, and Baughn is pinged
 at most once a day. A restart counts only the reports still on disk.
 
-**Origin** is the address Caddy sees: an IPv4 address or an IPv6 /56, stored as a keyed hash. A
-client can't choose it. So the name must not go through Cloudflare (its DNS record is "DNS only"),
-or all uploads would share Cloudflare's addresses. Players on one game server share its origin; the
+**Origin** is the uploader's IPv4 address or IPv6 /56, stored as a keyed hash: Cloudflare's
+`CF-Connecting-IP`, or without one the address Caddy sees. Someone who goes around Cloudflare can
+make the header up; that is accepted (Baughn, msg 1587497589828489430), as they could find more
+addresses anyway and the overall limits still hold. Players on one game server share its origin; the
 mod needs its own cooldown per player.
 
 ## Reading

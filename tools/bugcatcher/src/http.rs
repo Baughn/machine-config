@@ -98,7 +98,11 @@ fn read_head(stream: &mut UnixStream) -> io::Result<Result<(Head, Vec<u8>), Answ
                 let head = Head {
                     method: request.method.unwrap_or("").to_owned(),
                     path: request.path.unwrap_or("").to_owned(),
-                    origin: text("x-origin-address").and_then(|v| v.parse().ok()),
+                    // Behind Cloudflare the proxy sees only Cloudflare. Anyone who comes straight
+                    // here can make this header up; the overall limits hold regardless.
+                    origin: ["cf-connecting-ip", "x-origin-address"]
+                        .iter()
+                        .find_map(|name| text(name)?.parse().ok()),
                     length: text("content-length")
                         .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
                         .and_then(|v| v.parse().ok()),
@@ -292,6 +296,20 @@ mod tests {
         // Without the proxy's header there's no origin to limit.
         let text = ask(&service, b"POST /v1/report/eln HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
         assert_eq!(status(&text), "500");
+    }
+
+    #[test]
+    fn the_origin_is_cloudflares_client_or_else_the_proxys() {
+        let dir = Dir::new();
+        let service = service(&dir, Limits { origin_hour: 1, ..Limits::default() });
+        let from = |cloudflare: &str| {
+            let extra = format!("{cloudflare}Content-Length: 8\r\n");
+            status(&ask(&service, &post("/v1/report/eln", &extra, ZIP))).to_owned()
+        };
+        assert_eq!(from("CF-Connecting-IP: 2001:db8::1\r\n"), "201");
+        assert_eq!(from("CF-Connecting-IP: 2001:db8::1\r\n"), "429");
+        assert_eq!(from("CF-Connecting-IP: nonsense\r\n"), "201");
+        assert_eq!(from(""), "429");
     }
 
     /// Refused uploads that stop sending hold no more slots than others (Neon's review).

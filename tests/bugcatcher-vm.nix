@@ -1,6 +1,6 @@
 { pkgs }:
-# bugs.brage.info (machines/tsugumi/bugcatcher.nix) behind a real Caddy: the origin is the address
-# Caddy sees, refusals reach a client that is still sending, and who can read what.
+# bugs.brage.info (machines/tsugumi/bugcatcher.nix) behind a real Caddy: the origin is
+# Cloudflare's client or else the address Caddy sees, refusals reach a client that is still sending, and who can read what.
 pkgs.testers.runNixOSTest {
   name = "bugcatcher";
   nodes.machine = { config, pkgs, ... }: {
@@ -107,6 +107,8 @@ pkgs.testers.runNixOSTest {
             "time.sleep(25)' >/dev/null 2>&1 & sleep 3"
         )
         assert upload("/tmp/a.zip", "--interface 127.0.0.3")[0] == 201
+        # Behind Cloudflare it's the client Cloudflare names.
+        assert upload("/tmp/a.zip", "-H 'CF-Connecting-IP: 192.0.2.8'")[0] == 201
         # A restart forgets nobody who has reports here.
         machine.succeed("systemctl restart bugcatcher")
         assert upload("/tmp/a.zip", "--interface 127.0.0.2")[0] == 201
@@ -117,7 +119,7 @@ pkgs.testers.runNixOSTest {
         machine.wait_for_open_port(9999)
         machine.succeed("systemctl start bugcatcher-announce; systemctl start bugcatcher-announce")
         [post] = map(json.loads, machine.succeed("cat /tmp/notified").splitlines())
-        assert "7 new bug reports" in post["content"] and f"`{report}`: eln 0.2.0, 1 kB" in post["content"], post
+        assert "8 new bug reports" in post["content"] and f"`{report}`: eln 0.2.0, 1 kB" in post["content"], post
         # An alert pings Baughn; reports alone don't.
         assert "Full." in post["content"] and post["allowed_mentions"]["users"] == ["4242"], post
         assert upload("/tmp/a.zip", "--interface 127.0.0.2")[0] == 201

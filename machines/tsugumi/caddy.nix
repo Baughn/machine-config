@@ -95,8 +95,7 @@
         reverse_proxy unix//run/caddy-static/http.sock
       }
 
-      # Private bug reports from our mods' players (bugcatcher.nix). In DNS it points straight
-      # here, not at Cloudflare: the service limits each uploader by the address Caddy sees.
+      # Private bug reports from our mods' players (bugcatcher.nix).
       bugs.brage.info {
         import headers
         ${config.me.bugcatcher.caddyConfig}
