@@ -9,7 +9,6 @@ import tomllib
 from typing import Any
 
 from . import spool
-from .irc import IrcConfig
 from .sources import SourcesConfig
 
 ROLES = ("owner", "admin", "agent")
@@ -18,9 +17,6 @@ MODES = ("default", "auto", "acceptEdits", "plan", "dontAsk")
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 BACKENDS = ("claude", "agy")  # Claude Code (session.SdkSession) or Antigravity over ACP (acp_session)
 BASE_EFFORT = "medium"  # every turn starts here; the default on Opus 5.5
-
-
-IRC_TURN_RESERVE = 2  # turns per hour IRC wakes leave for everything else (bridge.poll_irc)
 TURN_RESERVE = 10  # turns per hour prompt_sources leave for messages
 
 
@@ -162,7 +158,6 @@ class Config:
     idle_reset: float = 6 * 3600  # seconds without a turn before a handoff and new session; 0: never
     board: Board | None = None
     sources: SourcesConfig | None = None  # the fetch_source/package_source tools
-    irc: IrcConfig | None = None  # one IRC channel and the irc_read/irc_send tools (irc.py)
     limits: Limits = field(default_factory=Limits)
     fake: bool = False
     backend: str = "claude"
@@ -281,27 +276,6 @@ def _sources_tools(value: Any) -> SourcesConfig | None:
                          system=str(value.get("system", "x86_64-linux")))
 
 
-IRC_KEYS = {"host", "port", "channel", "nick", "wake_on_mention", "wakes_per_hour", "quiet", "max_wait",
-            "sends_per_turn", "sends_per_hour"}
-
-
-def _irc(value: Any) -> IrcConfig | None:
-    if not value:
-        return None
-    if not isinstance(value, dict) or not {"host", "port", "channel", "nick"} <= set(value):
-        raise ConfigError("irc needs host, port, channel and nick")
-    if unknown := set(value) - IRC_KEYS:
-        raise ConfigError(f"irc: unknown keys {sorted(unknown)}")
-    irc = IrcConfig(**value)
-    if not irc.channel.startswith("#") or any(c in irc.channel for c in " ,\x07"):
-        raise ConfigError("irc channel must be one #channel")
-    if not irc.nick or any(c in irc.nick for c in " :!@#\r\n") or len(irc.nick) > 30:
-        raise ConfigError("irc nick is not a valid nick")
-    if irc.wakes_per_hour < 0 or irc.sends_per_turn < 1 or irc.sends_per_hour < 1:
-        raise ConfigError("irc limits must be positive")
-    return irc
-
-
 def parse(data: dict[str, Any], state: Path) -> Config:
     limits = Limits(**data.get("limits", {}))
     config = Config(
@@ -347,7 +321,6 @@ def parse(data: dict[str, Any], state: Path) -> Config:
         prompt_sources=_caps(data.get("prompt_sources", {})),
         board=_board(data.get("board")),
         sources=_sources_tools(data.get("sources")),
-        irc=_irc(data.get("irc")),
         backend=str(data.get("backend", "claude")),
         acp_command=_strings(data, "acp_command"),
         mcp_proxy=data.get("mcp_proxy") or None,
@@ -393,10 +366,6 @@ def validate(config: Config) -> None:
             sum(config.prompt_sources.values()) + spool.PER_HOUR + TURN_RESERVE > config.limits.turns_per_hour:
         raise ConfigError(f"prompt_sources' caps must leave {spool.PER_HOUR} + {TURN_RESERVE} of "
                           "limits.turns_per_hour for other turns, so they can't trip the breaker")
-    if config.irc is not None and config.irc.wake_on_mention \
-            and config.irc.wakes_per_hour + IRC_TURN_RESERVE > config.limits.turns_per_hour:
-        raise ConfigError(f"irc wakes_per_hour must leave {IRC_TURN_RESERVE} of limits.turns_per_hour "
-                          "for other turns, so IRC can't trip the breaker")
     if config.owner_only and (config.triggers != {"owner"} or config.approvers != {"owner"}):
         raise ConfigError("owner_only requires triggers = approvers = [owner]")
     if config.backend not in BACKENDS:

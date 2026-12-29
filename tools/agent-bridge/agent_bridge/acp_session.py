@@ -133,7 +133,7 @@ class AcpSession:
     def __init__(self, handlers: Handlers, *, command: tuple[str, ...], workdir: Path, state: Path,
                  model: str | None, system_prompt: str, mcp_proxy: str, rcon: bool = False,
                  ask_agents: tuple[str, ...] = (), ship: bool = False, board: bool = False,
-                 sources: bool = False, read_channels: bool = False, irc: str | None = None,
+                 sources: bool = False, read_channels: bool = False,
                  extra_dirs: tuple[Path, ...] = (), mcp_config: Path | None = None) -> None:
         self.handlers = handlers
         self.command = command
@@ -145,7 +145,7 @@ class AcpSession:
         self.extra_dirs = extra_dirs
         self.mcp_config = mcp_config or Path.home() / ".gemini" / "config" / "mcp_config.json"
         self.server_args: dict[str, Any] = dict(rcon=rcon, ask_agents=ask_agents, ship=ship, board=board,
-                                                sources=sources, read_channels=read_channels, irc=irc)
+                                                sources=sources, read_channels=read_channels)
         self.proc: asyncio.subprocess.Process | None = None
         self.reader: asyncio.Task[None] | None = None
         self.stderr: asyncio.Task[None] | None = None
