@@ -46,8 +46,9 @@ in
     after = [ "network-online.target" ];
     wants = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
-    # ComfyUI-Manager imports GitPython, which needs git at startup.
-    path = [ pkgs.git ];
+    # ComfyUI-Manager imports GitPython (needs git); Triton JIT-compiles its
+    # CUDA driver shim and kernels (needs gcc).
+    path = [ pkgs.git pkgs.gcc ];
     # Point the venv at this config's python313, so it matches the glibc of
     # the LD_LIBRARY_PATH libs below and is GC-rooted by the system closure.
     preStart = ''
@@ -70,6 +71,10 @@ in
         # than the venv, so copy instead of hardlinking.
         "UV_CACHE_DIR=/var/cache/comfyui/uv"
         "UV_LINK_MODE=copy"
+        # Triton calls /sbin/ldconfig unless TRITON_LIBCUDA_PATH is set, and
+        # caches compiled kernels under ~/.triton (read-only under ProtectHome).
+        "TRITON_LIBCUDA_PATH=/run/opengl-driver/lib"
+        "TRITON_HOME=/var/cache/comfyui/triton"
       ];
       Restart = "on-failure";
       RestartSec = "10s";
