@@ -22,7 +22,12 @@ in
     agenix.nixosModules.default
   ];
 
-  nixpkgs.overlays = [ nix-cachyos-kernel.overlays.default ];
+  nixpkgs.overlays = [
+    nix-cachyos-kernel.overlays.default
+    # nixpkgs 2026-12-16: callPackage fills makeInitrdNG's new `symlinks ? { }` with
+    # pkgs.symlinks, and netboot.nix doesn't pass it. Drop this once that's fixed.
+    (_final: prev: { makeInitrdNG = args: prev.makeInitrdNG ({ symlinks = { }; } // args); })
+  ];
 
   # Same kernel family as saya (zen4 cachy) but without saya's aggressive
   # hardware-strip overrides — rescue images want broad driver coverage.
