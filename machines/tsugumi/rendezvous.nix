@@ -33,6 +33,17 @@ in
       description = "DessPlay Rendezvous Server";
       after = [ "network.target" ];
       wantedBy = [ "multi-user.target" ];
+      # The AniDB socket needs an IPv4 route, which comes back seconds after network.target
+      # when an update restarts dhcpcd. /proc because the unit may not use netlink.
+      preStart = ''
+        for _ in {1..30}; do
+          while read -r _ destination _; do
+            [[ $destination == 00000000 ]] && exit 0
+          done < /proc/net/route
+          sleep 1
+        done
+        echo "no IPv4 default route after 30 s; starting anyway"
+      '';
       script = ''
         export DESSPLAY_PASSWORD="$(< "$CREDENTIALS_DIRECTORY/rendezvous.password")"
         ${lib.optionalString (cfg.anidbUserFile != null) ''
