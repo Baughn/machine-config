@@ -51,6 +51,7 @@ pkgs.testers.runNixOSTest {
       };
       systemd.services.zrepl.wantedBy = lib.mkForce [ ];
       users.users.minecraft = { isNormalUser = true; };
+      users.users.mclab-assistant = { isNormalUser = true; }; # agent-board.nix maps its uid
       networking.firewall.allowedTCPPorts = [ 35565 ];
       # Stands in for production RCON, which vanilla binds on every address.
       systemd.services.fake-rcon = {
