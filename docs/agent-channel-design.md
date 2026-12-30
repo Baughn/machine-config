@@ -1004,6 +1004,10 @@ running as `svein` for his ssh key and sudo) checks everything itself:
    then posts the outcome through the webhook and writes
    `/var/lib/agent-ship/<commit>.log`, which the tool returns to the agent.
 
+(`agent-reboot@saya` and `agent-reboot@tsugumi` run the same script with
+`--reboot`: same request, same ✅, valid for 15 minutes, for one reboot of that
+machine. The agent's reason comes from `outbox/reboot-reason`.)
+
 The unit has `restartIfChanged = false`, so deploying saya doesn't kill it
 mid-run. The saya bridge itself may restart during that deploy, which ends
 the waiting tool call; the outcome still reaches the channel, but only as

@@ -5,13 +5,17 @@ Starting it proves nothing: this script checks everything itself. It posts the
 request through a webhook the agent can't write to or edit, with the diff it
 computed itself, and proceeds only on Baughn's ✅ reaction on that message.
 See docs/agent-channel-design.md, "The saya identity".
+
+agent-ship --reboot MACHINE REASON-FILE: reboot one machine, on the same kind of approval.
 """
 
 import fcntl
 import json
 import os
 from pathlib import Path
+import pwd
 import re
+from stat import S_ISREG
 import subprocess
 import sys
 import time
@@ -27,6 +31,7 @@ BUNDLE = Path("@bundle@")
 USER_REPO = Path("@userRepo@")
 OWNER = "@owner@"
 CHANNEL = "@channel@"
+AGENT = "@agent@"
 STATE = Path(os.environ.get("STATE_DIRECTORY", "/var/lib/agent-ship"))
 CREDENTIALS = Path(os.environ.get("CREDENTIALS_DIRECTORY", "/run/credentials"))
 WEBHOOK = CREDENTIALS / "webhook"
@@ -39,6 +44,13 @@ POLL, APPROVAL_TIMEOUT = 15, 60 * 60
 # Discord answers 429 when the bot token (shared with saya's bridge) is busy; a
 # ship failed on one while waiting for the ✅ (2026-10-01). Wait and retry.
 RATE_LIMIT_RETRIES, RATE_LIMIT_MAX_WAIT = 5, 60.0
+REBOOT_APPROVAL = 15 * 60  # shorter than a ship's: whoever is online now matters
+REBOOT_TIMEOUT = 75 * 60  # the boot failsafe may need three tries of 15 minutes and more
+BOOT_ID, PROFILE = "/proc/sys/kernel/random/boot_id", "/nix/var/nix/profiles/system"
+MACHINES = {
+    "saya": [],
+    "tsugumi": ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "svein@tsugumi.local"],
+}
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 REFUSED = 3  # a normal outcome, not a unit failure (SuccessExitStatus)
 
@@ -140,8 +152,8 @@ def reactors(message_id, emoji):
     return [u["id"] for u in users]
 
 
-def await_verdict(message_id, hook, sleep=time.sleep, clock=time.monotonic):
-    deadline = clock() + APPROVAL_TIMEOUT
+def await_verdict(message_id, hook, sleep=time.sleep, clock=time.monotonic, timeout=APPROVAL_TIMEOUT):
+    deadline = clock() + timeout
     while clock() < deadline:
         sleep(POLL)
         message = bot(f"/channels/{CHANNEL}/messages/{message_id}")
@@ -225,6 +237,85 @@ def run_deploy(repo, out):
                           stderr=subprocess.STDOUT).returncode
 
 
+# --- reboot --------------------------------------------------------------------
+
+
+def on(machine, *command):
+    """Run a command on a machine as svein; its output, or None if it failed."""
+    ssh = MACHINES[machine]
+    argv = [*ssh, *command]
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def reason_text(path):
+    """The agent's reason: untrusted, so quoted on one line, without markup or mentions.
+
+    This runs as svein and posts what it reads, so only a file that belongs to the agent
+    counts: a link in its directory could point at anything of svein's.
+    """
+    text = ""
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), encoding="utf-8", errors="replace") as file:
+            info = os.fstat(file.fileno())
+            if S_ISREG(info.st_mode) and info.st_uid == pwd.getpwnam(AGENT).pw_uid:
+                text = file.read(2000)
+    except (OSError, KeyError):
+        pass
+    text = re.sub(r"[`@<>\s]+", " ", text).strip()
+    return text[:400] or "(none given)"
+
+
+def reboot(machine, reason, out, run=on, sleep=time.sleep, clock=time.monotonic):
+    before = run(machine, "cat", BOOT_ID)
+    target = run(machine, "readlink", "-f", PROFILE)
+    if not before or not target:
+        raise Refused(f"can't reach {machine}")
+    booted = run(machine, "readlink", "-f", "/run/booted-system")
+    message_id = post("\n".join([
+        f"<@{OWNER}> 🔁 **saya asks to reboot {machine}**",
+        f"Reason: `{reason}`",
+        f"Runs since its last boot: `{store_name(booted)}`",
+        f"Would boot: `{store_name(target)}`",
+        f"React {APPROVE} within {REBOOT_APPROVAL // 60} minutes to reboot it right away, {REFUSE} to refuse."]))
+    print(f"request posted as {message_id}; waiting for Baughn", file=out, flush=True)
+    decided = await_verdict(message_id, webhook_id(webhook_url()), sleep, timeout=REBOOT_APPROVAL)
+    if decided != APPROVE:
+        raise Refused("refused by Baughn" if decided == REFUSE else "no approval in time")
+    if (run(machine, "cat", BOOT_ID), run(machine, "readlink", "-f", PROFILE)) != (before, target):
+        raise Refused(f"{machine} changed during the wait; ask again")
+    print(f"rebooting {machine}", file=out, flush=True)
+    post(f"🔁 Rebooting {machine} now.")
+    started = clock()
+    run(machine, "sudo", "systemctl", "reboot")  # on saya itself, this ends the run
+    while clock() - started < REBOOT_TIMEOUT:
+        sleep(POLL)
+        after = run(machine, "cat", BOOT_ID)
+        if after and after != before:
+            break
+    else:
+        raise RuntimeError(f"{machine} has not come back within {REBOOT_TIMEOUT // 60} minutes")
+    minutes = round((clock() - started) / 60)
+    # Not booted-system == target alone: the boot failsafe may still reject the new one.
+    now = run(machine, "readlink", "-f", "/run/booted-system")
+    if now != target:
+        post(f"⚠️ <@{OWNER}> {machine} is back after {minutes} min, but on `{store_name(now)}`, "
+             "not on the system it was meant to boot. The boot failsafe may have gone back.")
+        return 1
+    failed = run(machine, "systemctl", "--failed", "--no-legend", "--plain") or ""
+    units = ", ".join(line.split()[0] for line in failed.splitlines() if line.strip())
+    post(f"✅ {machine} is back after {minutes} min, on `{store_name(now)}`."
+         + (f" Failed units: {units[:500]}" if units else ""))
+    return 0
+
+
+def store_name(path):
+    return (path or "unknown").rsplit("/", 1)[-1][33:] or "unknown"
+
+
 def tail(path, size=1500):
     try:
         return path.read_text()[-size:]
@@ -233,29 +324,36 @@ def tail(path, size=1500):
 
 
 def main(argv):
-    if len(argv) != 2 or COMMIT.fullmatch(argv[1]) is None:
-        print("usage: agent-ship COMMIT (40 hex digits)", file=sys.stderr)
+    if len(argv) == 4 and argv[1] == "--reboot" and argv[2] in MACHINES:
+        subject, short = f"reboot-{argv[2]}", f"reboot of {argv[2]}"
+        action = lambda out: reboot(argv[2], reason_text(argv[3]), out)  # noqa: E731
+    elif len(argv) == 2 and COMMIT.fullmatch(argv[1]):
+        subject, short = argv[1], f"`{argv[1][:12]}`"
+        action = lambda out: ship(argv[1], out)  # noqa: E731
+    else:
+        print("usage: agent-ship COMMIT (40 hex digits) | --reboot MACHINE REASON-FILE", file=sys.stderr)
         return 2
-    commit = argv[1]
     os.umask(0o022)  # the log is read by the agent
-    log_path = STATE / f"{commit}.log"
+    log_path = STATE / f"{subject}.log"
     with open(STATE / "lock", "w") as lock, open(log_path, "w") as out:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            status = ship(commit, out)
+            status = action(out)
         except Refused as error:
             print(f"refused: {error}", file=out, flush=True)
-            post(f"🛑 `{commit[:12]}` not shipped: {error}")
+            post(f"🛑 {short}: not done: {error}")
             return REFUSED
         except Exception as error:  # report, then fail the unit
             print(f"failed: {type(error).__name__}: {error}", file=out, flush=True)
-            post(f"✗ shipping `{commit[:12]}` failed: {type(error).__name__}: {error}"[:1900])
+            post(f"✗ {short} failed: {type(error).__name__}: {error}"[:1900])
             raise
         finally:
             # The log (deploy output included) also goes to the journal.
             sys.stdout.write(tail(log_path, 100_000))
+    if argv[1] == "--reboot":
+        return status  # reboot() has posted the outcome
     outcome = "deployed" if status == 0 else f"pushed, but deploy exited {status}"
-    post(f"{'✅' if status == 0 else '⚠️'} `{commit[:12]}` {outcome}.\n```\n{tail(log_path)[-1500:]}\n```")
+    post(f"{'✅' if status == 0 else '⚠️'} {short} {outcome}.\n```\n{tail(log_path)[-1500:]}\n```")
     return 0 if status == 0 else 1
 
 

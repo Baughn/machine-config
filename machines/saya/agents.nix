@@ -115,6 +115,9 @@ in
         "Bash(nix log *)"
         "Bash(rg *)"
         "Bash(agent-publish)"
+        # Only asks: the unit waits for Baughn's ✅ (agent-ship.nix).
+        "Bash(systemctl start --no-block agent-reboot@saya.service)"
+        "Bash(systemctl start --no-block agent-reboot@tsugumi.service)"
         # Reading tsugumi's journal and unit state is part of the job.
         # The key is forced through saya-agent-gate.py
         # there (journalctl, read-only systemctl; `restrict`: no forwarding/pty).
