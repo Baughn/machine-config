@@ -118,6 +118,7 @@ modules/
   default.nix              # plain imports list
   agenix.nix
   agent-channel.nix        # Discord agent bridges (me.agentChannel.instances)
+  boot-failsafe.nix        # me.bootFailsafe: a new generation that isn't reachable falls back to the last good one
   cachy-kernel.nix         # CachyOS kernel + tuning, heavily stripped config
   cli-tools.nix
   cloudflare-dyndns.nix

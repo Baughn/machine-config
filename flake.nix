@@ -210,6 +210,7 @@
         touch "$out"
       '';
       punch-vm = import ./tests/punch-vm.nix { inherit pkgs; };
+      boot-failsafe-vm = import ./tests/boot-failsafe-vm.nix { inherit pkgs; };
       local-web-access = import ./tests/local-web-access-vm.nix { inherit pkgs; };
       dadboard-vm = import ./tests/dadboard-vm.nix {
         inherit dadboard;

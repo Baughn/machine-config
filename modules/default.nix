@@ -4,6 +4,7 @@
   imports = [
     ./agenix.nix
     ./agent-channel.nix
+    ./boot-failsafe.nix
     ./cachy-kernel.nix
     ./cli-tools.nix
     ./cloudflare-dyndns.nix

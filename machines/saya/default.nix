@@ -28,9 +28,8 @@
 
   # Boot
   boot.loader.systemd-boot.enable = true;
-  # Without a limit every generation keeps its kernel+initrd on the ESP.
-  boot.loader.systemd-boot.configurationLimit = 10;
   boot.loader.efi.canTouchEfiVariables = true;
+  me.bootFailsafe.enable = true;
 
   # NVIDIA drives the desktop; amdgpu is loaded so the Ryzen iGPU is a second,
   # weak render device for saya-client's GPU tests (Baughn, msg 1571114327723999295).
