@@ -42,6 +42,8 @@ in
     wants = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
     path = [ pkgs.android-tools pkgs.sqlite ];
+    # systemd reads these only at a start, and their paths in /run/agenix never change.
+    restartTriggers = [ "${../../secrets/dadboard.env.age}" "${../../secrets/dadboard-sms.env.age}" ];
     serviceConfig = {
       Type = "simple";
       User = "dadboard";
