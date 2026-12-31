@@ -7,7 +7,7 @@ let
   webAppDir = "${dadboard}/web/app";
   secret = name: config.age.secrets.${name}.path;
   hasFixer = builtins.pathExists ../../secrets/agent-dadboard-discord.age;
-  # Wakes Fixer when mail arrives (its triggerWriters).
+  # Wakes Fixer when mail or an SMS arrives (its triggerWriters).
   triggerDir = "/var/lib/agent-triggers/dadboard";
 
   prestart = pkgs.writeShellScript "dadboard-prestart" ''
@@ -49,7 +49,8 @@ in
       StateDirectory = "dadboard";
       StateDirectoryMode = "0750";
       # Root-only: DADBOARD_TABLET_TOKEN, DADBOARD_DISCORD_WEBHOOK_URL, the Gmail app password.
-      EnvironmentFile = secret "dadboard.env";
+      # The second has only DADBOARD_SMS_TOKEN, which is also in the iPhone's Shortcut.
+      EnvironmentFile = [ (secret "dadboard.env") (secret "dadboard-sms.env") ];
       Environment = [
         # The family API and adb have no login of their own: local-web-access.nix
         # keeps other local users off these ports (and adb's 5037). Change both.

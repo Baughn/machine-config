@@ -263,6 +263,12 @@
           reverse_proxy 127.0.0.1:8787
         }
 
+        # SMS forwarded by Shortcuts on the iPhone, which can't pass the login below;
+        # the server checks DADBOARD_SMS_TOKEN.
+        handle /api/ingest/sms {
+          reverse_proxy 127.0.0.1:8787
+        }
+
         handle /healthz {
           reverse_proxy 127.0.0.1:8787
         }

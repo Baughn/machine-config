@@ -29,11 +29,13 @@ pkgs.testers.runNixOSTest {
         "agent-dadboard-discord" "dadboard-altibox-adbkey" "dadboard-altibox-adbkey.pub" "dadboard-bundle-signing-key.pem"
       ] (_: { }) // {
         "dadboard.env".path = "/var/lib/test/env";
+        "dadboard-sms.env".path = "/var/lib/test/sms-env";
         "dadboard-cloudflared.env".path = "/var/lib/test/env";
       };
       systemd.tmpfiles.rules = [
         "d /var/lib/test 0700 root root -"
         "f /var/lib/test/env 0400 root root - DADBOARD_TABLET_TOKEN=x"
+        "f /var/lib/test/sms-env 0400 root root - DADBOARD_SMS_TOKEN=smstoken"
         "f /var/lib/victim 0600 root root - secret"
         "d /var/lib/victimdir 0755 root root -"
       ];
@@ -53,6 +55,17 @@ pkgs.testers.runNixOSTest {
     machine.wait_for_open_port(15555)
     machine.succeed("test $(stat -c %U /var/lib/dadboard/dadboard.sqlite) = dadboard")
     machine.succeed("test $(stat -c %a:%U /var/lib/dadboard/adb-home/.android/adbkey) = 600:dadboard")
+
+    # An SMS needs its own token, and wakes Fixer without its text in the note
+    # (before its bridge runs, which would take the note).
+    def sms(token):
+        return f"""curl --fail -s -H 'Authorization: Bearer {token}' --json '{{"sender":"Posten","text":"Pakken er klar"}}' http://127.0.0.1:8787/api/ingest/sms"""
+
+    machine.fail(sms("x"))
+    assert '"queued"' in machine.succeed(sms("smstoken"))
+    machine.succeed("grep new-sms /var/lib/agent-triggers/dadboard/*.json")
+    machine.fail("grep Pakken /var/lib/agent-triggers/dadboard/*.json")
+    machine.succeed("rm /var/lib/agent-triggers/dadboard/*.json")
 
     # A link beside the database: the service starts, and the file stays root's.
     as_dadboard("ln -s /var/lib/victim /var/lib/dadboard/dadboard.sqlite-evil")

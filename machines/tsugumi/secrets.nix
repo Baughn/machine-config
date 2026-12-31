@@ -56,6 +56,11 @@
       owner = "root";
       mode = "0400";
     };
+    "dadboard-sms.env" = {
+      file = ../../secrets/dadboard-sms.env.age;
+      owner = "root";
+      mode = "0400";
+    };
     "dadboard-altibox-adbkey" = {
       file = ../../secrets/dadboard-altibox-adbkey.age;
       owner = "dadboard";
