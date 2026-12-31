@@ -50,7 +50,7 @@ in
   options.me.bugcatcher = {
     projects = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "[a-z0-9]+");
-      default = [ "eln" ];
+      default = [ "eln" "stasis" ];
       description = "Projects that may be reported on: the last part of the URL, and in capitals the IDs' prefix.";
     };
     dataset = lib.mkOption {

@@ -1,7 +1,7 @@
 # bugcatcher: private bug reports from our mods
 
 `bugs.brage.info` takes a zip from anyone and keeps it where the lab agents can read it
-(Baughn, msgs 1587488749116334265 and 1587489951430221827). Electrical Age is the first client.
+(Baughn, msgs 1587488749116334265 and 1587489951430221827). Clients: Electrical Age (`eln`) and Stasis (`stasis`, its F7 report).
 Code: `tools/bugcatcher`; units: `machines/tsugumi/bugcatcher.nix`; test: `tests/bugcatcher-vm.nix`.
 
 ## Request
