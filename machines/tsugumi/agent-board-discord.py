@@ -23,6 +23,7 @@ import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 API = "https://discord.com/api/v10"
@@ -229,7 +230,8 @@ class Poller:
                         self.archived_threads[t["id"]] = channel
                     if not page.get("has_more") or not page["threads"]:
                         break
-                    before = "&before=" + page["threads"][-1]["thread_metadata"]["archive_timestamp"]
+                    oldest = page["threads"][-1]["thread_metadata"]["archive_timestamp"]
+                    before = "&before=" + urllib.parse.quote(oldest)  # "+00:00": a bare + is a space
             self.last_archive_scan = time.monotonic()
             return found | self.archived_threads, found
         return found, found

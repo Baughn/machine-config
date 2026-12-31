@@ -116,6 +116,19 @@ class Poll(unittest.TestCase):
         self.assertEqual(board.stored[-1]["thread"], 555)
         self.assertNotIn("/channels/556/messages?after=0&limit=100", discord.paths)
 
+    def test_pages_through_archived_threads(self):
+        archived = "/channels/100/threads/archived/public?limit=100"
+        discord = FakeDiscord({
+            "/guilds/1/threads/active": {"threads": []},
+            archived: {"has_more": True, "threads": [
+                {"id": "555", "thread_metadata": {"archive_timestamp": "2026-12-20T10:00:00.123000+00:00"}}]},
+            archived + "&before=2026-12-20T10%3A00%3A00.123000%2B00%3A00": {"has_more": False, "threads": [
+                {"id": "556", "thread_metadata": {"archive_timestamp": "2026-12-01T10:00:00+00:00"}}]},
+        })
+        to_catch_up, active = poller.Poller(CONFIG, discord, FakeBoard()).threads()
+        self.assertEqual(to_catch_up, {"555": "100", "556": "100"})
+        self.assertEqual(active, {})
+
 
 if __name__ == "__main__":
     unittest.main()
