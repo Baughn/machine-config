@@ -73,7 +73,7 @@
           };
           ui = {
             default-command = "log";
-            pager = "less -FRX";
+	    pager = "sh -c \"exec \${PAGER:-less -FRX}\"";
           };
         };
       };
