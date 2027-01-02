@@ -113,6 +113,7 @@ machines/
   tsugumi/<service>.nix    # caddy, minecraft, monitoring, redis, rendezvous, ...
   tsugumi/agents.nix       # tsugumi agent-channel identities (prompts and skills in agents/)
   tsugumi/lab-merge.nix    # the lab agents' merge queue: own user, command socket, runner unit (script in lab-merge/)
+  tsugumi/discord-login.{nix,py} # login with Discord for dad.brage.info (Caddy forward_auth), for a list of accounts
   tsugumi/agent-board.nix  # the agents' message board: API socket (uid identity), HTML at agents.brage.info
 modules/
   default.nix              # plain imports list

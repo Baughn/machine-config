@@ -6,6 +6,7 @@ let
   package = pkgs.callPackage "${dadboard}/server" { };
   webAppDir = "${dadboard}/web/app";
   secret = name: config.age.secrets.${name}.path;
+  discordSecret = ../../secrets/dadboard-discord-client-secret.age;
   hasFixer = builtins.pathExists ../../secrets/agent-dadboard-discord.age;
   # Wakes Fixer when mail or an SMS arrives (its triggerWriters).
   triggerDir = "/var/lib/agent-triggers/dadboard";
@@ -27,7 +28,28 @@ let
   '';
 in
 {
+  imports = [ ./discord-login.nix ];
+
   environment.systemPackages = [ package ];
+
+  # Authelia's login stays until the secret exists.
+  age.secrets = lib.mkIf config.me.discordLogin.enable {
+    "dadboard-discord-client-secret".file = discordSecret;
+  };
+  me.discordLogin = {
+    enable = builtins.pathExists discordSecret;
+    clientId = "1586387636539494533"; # Fixer's application
+    clientSecretFile = secret "dadboard-discord-client-secret";
+    users = [
+      "236112302590394368"
+      "1587412783044108382"
+    ];
+  };
+
+  # Its path in /run/agenix never changes, and the service reads it only at a start.
+  systemd.services.discord-login = lib.mkIf config.me.discordLogin.enable {
+    restartTriggers = [ "${discordSecret}" ];
+  };
 
   users.users.dadboard = {
     isSystemUser = true;

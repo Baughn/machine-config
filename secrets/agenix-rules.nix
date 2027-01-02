@@ -57,6 +57,7 @@ in
   # Dadboard (machines/tsugumi/dadboard.nix)
   "dadboard.env.age".publicKeys = [ svein sveinKaho tsugumi ];
   "dadboard-sms.env.age".publicKeys = [ svein sveinKaho tsugumi ];
+  "dadboard-discord-client-secret.age".publicKeys = [ svein sveinKaho tsugumi ];
   "dadboard-altibox-adbkey.age".publicKeys = [ svein sveinKaho tsugumi ];
   "dadboard-altibox-adbkey.pub.age".publicKeys = [ svein sveinKaho tsugumi ];
   "dadboard-bundle-signing-key.pem.age".publicKeys = [ svein sveinKaho tsugumi ];

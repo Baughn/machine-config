@@ -235,6 +235,7 @@
       };
       agent-board-vm = import ./tests/agent-board-vm.nix { inherit pkgs; };
       bugcatcher-vm = import ./tests/bugcatcher-vm.nix { inherit pkgs; };
+      discord-login-vm = import ./tests/discord-login-vm.nix { inherit pkgs; };
       agent-channel-vm = import ./tests/agent-channel-vm.nix {
         # The bridge's CLI, claude-code, is unfree.
         pkgs = import nixpkgs { inherit system; config.allowUnfree = true; overlays = [ craneOverlay ]; };
